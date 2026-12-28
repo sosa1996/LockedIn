@@ -1,10 +1,12 @@
 # Verification record
 
-The [plain-text test run](Test-results.txt) records 170 passing checks for the 1.0.0 preview on Windows 10 x64, including the optional public PST fixture and the 100,000-item case. A check is an assertion and may cover only one part of a feature. The WPF tests use real controls rendered in off-screen windows. The primary profile, personal accounts, production servers, contacts, Start menu and startup registration were left untouched.
+The [plain-text test run](Test-results.txt) records 178 passing checks for the 1.1.0 preview on Windows 10 x64, including the optional public PST fixture and the 100,000-item case. A check is an assertion and may cover only one part of a feature. The WPF tests use real controls rendered in off-screen windows. The primary profile, personal accounts, production servers, contacts, Start menu and startup registration were left untouched.
+
+Six additional Rust unit tests passed. A separate forced C# fallback run with **--managed --ui** passed 175 checks, including the optional archive fixture and excluding the database load exercise and two native-only checks. These suites overlap. See [Rust implementation, safety and benchmarks](Rust.md) for comparison methodology and [raw measurements](Benchmark.txt).
 
 ## Reproduce
 
-Use the [build instructions](../README.md) on a Windows desktop with a working DPAPI user profile. Run **.\Build.ps1 -Audit -LoadTest**. The harness creates random test directories under the temporary directory and captures synthetic screenshots under artifacts/previews. The source archive excludes the external fixture. Without it, one check is explicitly skipped. Without -LoadTest, another check is omitted.
+Use the [build instructions](../README.md) on a Windows desktop with a working DPAPI user profile. Run **.\Build.ps1 -Audit -LoadTest**. The harness creates random test directories under the temporary directory and captures synthetic screenshots under artifacts/previews. The source archive excludes the external fixture. Without it, one check is explicitly skipped. Without -LoadTest, the database load check is omitted. The 100,000-UID IMAP equivalence check still runs.
 
 Optional fixture for the PST reader is the [Apache Tika testPST.pst sample](https://github.com/apache/tika/blob/main/tika-parsers/tika-parsers-standard/tika-parsers-standard-modules/tika-parser-microsoft-module/src/test/resources/test-documents/testPST.pst). The importer test looks for .tools/Apache-test.pst with SHA-256 F2A6B1D2CAD00F574E3D1C1211C4B1C854D6526CAEA77213ADC3DA92B7813AE3. The run imported seven messages with zero skipped and verified the original digest afterward. No external fixture is needed to build the client.
 
@@ -17,15 +19,15 @@ Optional fixture for the PST reader is the [Apache Tika testPST.pst sample](http
 
 ## Load measurements
 
-The test writes 100,000 short synthetic MIME records with three-message conversations in batches of 500. The encrypted file was 86,712,320 bytes. In this recorded run insertion took 10.318 seconds and reopening took 26 ms. Query durations are medians of five samples on the development PC, rounded down to integer milliseconds.
+The test writes 100,000 short synthetic MIME records with three-message conversations in batches of 500. The encrypted file was 86,712,320 bytes. In this recorded run insertion took 10.616 seconds and reopening took 26 ms. Query durations are medians of five samples on the development PC, rounded down to integer milliseconds.
 
 | Local operation | Median | Slowest sample |
 |---|---:|---:|
-| Inbox, first 150 | <1 ms | 1 ms |
+| Inbox, first 150 | <1 ms | <1 ms |
 | Threaded inbox | <1 ms | 2 ms |
-| Page at offset 99,850 | 2 ms | 6 ms |
+| Page at offset 99,850 | 2 ms | 7 ms |
 | English and Arabic indexed search | 4 ms | 7 ms |
-| Unified unread counts | 4 ms | 12 ms |
+| Unified unread counts | 4 ms | 13 ms |
 
 The database integrity check passed. This is a local database workload. Real mail may be larger, carry attachments and more labels, and take much longer to synchronize. The recorded working set is for the whole test process. No claims are made about idle RAM, real provider throughput or sustained production operation.
 

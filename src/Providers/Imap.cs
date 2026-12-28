@@ -144,7 +144,6 @@ public sealed partial class ProtocolMail
             if (!f.IsOpen)
                 await f.OpenAsync(FolderAccess.ReadOnly, ct);
             string key = "imap:" + f.FullName + ":" + f.UidValidity + ":";
-            string prefix = f.UidValidity.ToString(CultureInfo.InvariantCulture) + ":";
             if (f.Count == 0)
             {
                 batch.Changes += Db.Run("DELETE FROM letters WHERE account=@0 AND rf=@1 AND remote<>'' AND NOT EXISTS(SELECT 1 FROM pending WHERE letter=letters.id)", A.Id, f.FullName);
@@ -232,27 +231,36 @@ public sealed partial class ProtocolMail
             if (low == 0 && (!long.TryParse(Db.Cursor(A.Id, key + "audit"), out var last) || last < Now - 3600))
             {
                 var all = await f.SearchAsync(SearchQuery.NotDeleted, ct);
-                var server = all.Select(x => UidKey(f.UidValidity, x.Id)).ToHashSet(StringComparer.Ordinal);
-                var locals = Db.Query("SELECT remote FROM letters WHERE account=@0 AND rf=@1 AND remote<>''", r => r.GetString(0), A.Id, f.FullName);
-                var local = locals.ToHashSet();
-                Db.Atomic(() => { foreach (var remote in locals.Where(x => !server.Contains(x))) batch.Changes += Db.RemoteGone(A.Id, f.FullName, remote); });
-                var missing = all.Where(u => !local.Contains(prefix + u.Id.ToString(CultureInfo.InvariantCulture))).Take(batch.Limit).ToList();
-                if (missing.Count > 0)
-                    await Fetch(await f.FetchAsync(missing, new FetchRequest(items), ct));
-                var unread = (await f.SearchAsync(SearchQuery.NotSeen, ct)).Select(u => UidKey(f.UidValidity, u.Id)).ToHashSet();
-                var flagged = (await f.SearchAsync(SearchQuery.Flagged, ct)).Select(u => UidKey(f.UidValidity, u.Id)).ToHashSet();
+                var unread = await f.SearchAsync(SearchQuery.NotSeen, ct);
+                var flagged = await f.SearchAsync(SearchQuery.Flagged, ct);
                 var cached = Db.Query("SELECT id,remote,seen,flag FROM letters WHERE account=@0 AND rf=@1 AND remote<>''",
-                    r => (r.GetInt64(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3)), A.Id, f.FullName);
+                    r => new CachedUid(r.GetInt64(0), r.GetString(1), r.GetBoolean(2), r.GetBoolean(3)), A.Id, f.FullName);
+                var plan = ImapInventory.Compare(f.UidValidity, cached, all, unread, flagged);
+                ct.ThrowIfCancellationRequested();
                 Db.Atomic(() =>
                 {
-                    foreach (var (id, remote, r, fl) in cached)
-                        if (r == unread.Contains(remote) || fl != flagged.Contains(remote))
+                    for (int i = 0; i < cached.Count; i++)
+                    {
+                        var row = cached[i];
+                        byte status = plan.Results[i];
+                        if ((status & ImapInventory.Present) == 0)
                         {
-                            Db.RemoteState(id, !unread.Contains(remote), flagged.Contains(remote));
+                            batch.Changes += Db.RemoteGone(A.Id, f.FullName, row.Key);
+                            continue;
+                        }
+                        bool read = (status & ImapInventory.Unread) == 0;
+                        bool star = (status & ImapInventory.Flagged) != 0;
+                        if (row.Read != read || row.Flag != star)
+                        {
+                            Db.RemoteState(row.Id, read, star);
                             batch.Changes++;
                         }
-                    Db.Cursor(A.Id, key + "audit", Now.ToString(CultureInfo.InvariantCulture));
+                    }
                 });
+                var missing = all.Where((_, i) => plan.Missing(i)).Take(batch.Limit).ToList();
+                if (missing.Count > 0)
+                    await Fetch(await f.FetchAsync(missing, new FetchRequest(items), ct));
+                Db.Cursor(A.Id, key + "audit", Now.ToString(CultureInfo.InvariantCulture));
             }
         }
     }

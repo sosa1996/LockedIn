@@ -3,6 +3,8 @@
     <!-- PerMonitorV2 is declared in the WPF manifest. WinForms is only used for the tray and screen inventory. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <OutputType>WinExe</OutputType>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RustDll>$(MSBuildProjectDirectory)\..\artifacts\rust\release\lockedin_core.dll</RustDll>
     <AssemblyName>LockedIn</AssemblyName>
     <RootNamespace>LockedIn</RootNamespace>
     <ApplicationIcon>Assets\LockedIn.ico</ApplicationIcon>
@@ -18,6 +20,7 @@
     <PackageReference Include="Ical.Net" Version="5.2.4" />
     <PackageReference Include="XstReader.Api" Version="1.0.3" />
     <PackageReference Include="OpenMcdf" Version="3.4.0" />
+    <Content Include="$(RustDll)" Link="lockedin_core.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets\LockedIn.ico" />
     <Resource Include="Assets\LockedIn.png" />
     <EmbeddedResource Include="Assets\UpdateKey.pem" LogicalName="LockedIn.UpdateKey.pem" />
@@ -25,6 +28,23 @@
     <EmbeddedResource Include="..\docs\Account-setup*.txt" LogicalName="Help.%(Filename)%(Extension)" WithCulture="false" />
     <InternalsVisibleTo Include="LockedIn.Tests" />
   </ItemGroup>
+  <Target Name="BuildRustCore" BeforeTargets="PrepareForBuild"
+          Inputs="$(MSBuildProjectDirectory)\..\native\Cargo.toml;$(MSBuildProjectDirectory)\..\native\Cargo.lock;$(MSBuildProjectDirectory)\..\scripts\Rust.ps1;@(RustSource)"
+          Outputs="$(RustDll)">
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)\..\scripts\Rust.ps1&quot;" />
+    <Touch Files="$(RustDll)" />
+  </Target>
+  <ItemGroup>
+    <RustSource Include="..\native\src\**\*.rs" />
+  </ItemGroup>
+  <Target Name="PinRustCore" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="BuildRustCore">
+    <GetFileHash Files="$(RustDll)" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="RustDigest" />
+    </GetFileHash>
+    <ItemGroup>
+      <AssemblyMetadata Include="RustCoreSha256" Value="$(RustDigest)" />
+    </ItemGroup>
+  </Target>
 </Project>
 
 

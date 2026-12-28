@@ -22,6 +22,9 @@ public partial class App : Application
         var temp = Directory.CreateTempSubdirectory("LockedIn.Verify-");
         try
         {
+            if (!RustCore.Enabled || RustCore.Text("Hi\u202E", 3, RustCore.TextMode.Header) != "Hi" ||
+                !RustCore.TryInventory([1UL << 32, 1UL << 32], 1, 1, 0, new byte[2]))
+                throw new InvalidOperationException("Native self-test failed.");
             var w = new MainWindow(temp.FullName, true)
             {
                 WindowStartupLocation = WindowStartupLocation.Manual,

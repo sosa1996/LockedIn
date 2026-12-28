@@ -9,6 +9,7 @@ SourceFiles.txt
 docs/Account-setup-ar.txt
 docs/Account-setup.txt
 docs/arabic.png
+docs/Benchmark.txt
 docs/Checklist.md
 docs/Comparison.md
 docs/Design.md
@@ -24,6 +25,8 @@ docs/Notices/MimeKit.Core.txt
 docs/Notices/MPL-2.0.txt
 docs/Notices/MS-PL.txt
 docs/Notices/NodaTime-Notice.txt
+docs/Notices/Rust-Licenses.txt
+docs/Notices/Rust-Standard-Library.txt
 docs/Notices/SQLite3MC-NuGet.txt
 docs/Notices/SQLite3MC/LICENSE
 docs/Notices/SQLite3MC/licenses/Apache-2.0.txt
@@ -41,18 +44,27 @@ docs/Notices/WindowsForms-ThirdParty.txt
 docs/Notices/WPF-ThirdParty.txt
 docs/Package-verification.txt
 docs/Progress.md
+docs/Rust.md
 docs/Security.md
 docs/Test-results.txt
 docs/Tests.md
 installer/Product.cs
 installer/Setup.cs
 installer/Uninstall.cs
+native/Cargo.lock
+native/Cargo.toml
+native/src/imap.rs
+native/src/lib.rs
+native/src/text.rs
 scripts/Audit.ps1
+scripts/Benchmark.ps1
 scripts/Env.ps1
+scripts/GetRust.ps1
 scripts/Icon.ps1
 scripts/MakeInstaller.ps1
 scripts/Package.ps1
 scripts/ReleaseKey.ps1
+scripts/Rust.ps1
 src/app.manifest
 src/App.xaml
 src/App.xaml.cs
@@ -60,6 +72,7 @@ src/Assets/LockedIn.ico
 src/Assets/LockedIn.png
 src/Assets/UpdateKey.pem
 src/Core/Models.cs
+src/Core/RustCore.cs
 src/Core/Words.cs
 src/Data/Mailbox.cs
 src/Data/SearchSyntax.cs
@@ -83,6 +96,7 @@ src/Providers/CalendarSync.cs
 src/Providers/GoogleMail.cs
 src/Providers/GraphMail.cs
 src/Providers/Imap.cs
+src/Providers/ImapInventory.cs
 src/Providers/MailSync.cs
 src/Providers/OAuth.cs
 src/Providers/ProtocolMail.cs
@@ -110,6 +124,7 @@ src/UI/Ui.cs
 tests/Compose.cs
 tests/GmailLabels.cs
 tests/Import.cs
+tests/Interop.cs
 tests/LargeMail.cs
 tests/Load.cs
 tests/LockedIn.Tests.csproj
@@ -118,6 +133,7 @@ tests/MailControls.cs
 tests/Mime.cs
 tests/Organizer.cs
 tests/packages.lock.json
+tests/Performance.cs
 tests/Program.cs
 tests/Providers.cs
 tests/Settings.cs

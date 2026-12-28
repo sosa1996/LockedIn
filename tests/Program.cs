@@ -24,6 +24,8 @@ internal static partial class Program
     [STAThread]
     static int Main(string[] args)
     {
+        bool managed = args.Contains("--managed");
+        AppContext.SetSwitch("LockedIn.ManagedOnly", managed);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         Directory.CreateDirectory(Root);
         try
@@ -32,6 +34,21 @@ internal static partial class Program
             app.InitializeComponent();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             Ui.ApplyTheme(new Preferences { Theme = Theme.Light, Arabic = false });
+            bool fallback = managed || args.Contains("--expect-fallback");
+            Check(RustCore.Enabled != fallback, fallback ? "Managed fallback active" : "Verified Rust library loaded and ABI matched");
+            if (args.Contains("--profile-mail"))
+            {
+                ProfileMail();
+                return 0;
+            }
+            if (args.Contains("--profile-only"))
+            {
+                Profile();
+                return 0;
+            }
+            CoreParity();
+            if (args.Contains("--core-only"))
+                return 0;
             VaultTests();
             using (var probes = new OfflineTraffic())
             {
@@ -60,14 +77,14 @@ internal static partial class Program
         finally
         {
             if (Application.Current != null)
-            foreach (Window w in Application.Current.Windows.Cast<Window>().Reverse().ToList())
-            {
-                try
+                foreach (Window w in Application.Current.Windows.Cast<Window>().Reverse().ToList())
                 {
-                    w.Close();
+                    try
+                    {
+                        w.Close();
+                    }
+                    catch (Exception) { /* Preserve the first test failure. */ }
                 }
-                catch (Exception) { /* Preserve the first test failure. */ }
-            }
             if (Root.StartsWith(Path.Combine(Path.GetTempPath(), "LockedIn.Tests-"), StringComparison.OrdinalIgnoreCase))
                 try
                 {

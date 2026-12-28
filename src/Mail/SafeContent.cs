@@ -40,12 +40,18 @@ public static class SafeContent
         }
         catch (UriFormatException) { return false; }
     }
+    internal static string NormalizeText(string text, bool literal) =>
+        RustCore.Text(text, text.Length, literal ? RustCore.TextMode.Literal : RustCore.TextMode.Html)
+        ?? new string((literal ? text : Spaces.Replace(text, " ")).Where(c => !IsDirectionControl(c)).ToArray());
+
     public static SafeBody Plain(string? body)
     {
         string s = body ?? "";
         var bounded = s[..Math.Min(s.Length, MaxMarkup)];
-        if (bounded.Any(IsDirectionControl))
-            bounded = new string(bounded.Where(c => !IsDirectionControl(c)).ToArray());
+        bounded = RustCore.Text(bounded, bounded.Length, RustCore.TextMode.Literal)
+            ?? (bounded.Any(IsDirectionControl)
+                ? new string(bounded.Where(c => !IsDirectionControl(c)).ToArray())
+                : bounded);
         return new([new("#", bounded)], bounded, 0, 0, s.Length > MaxMarkup);
     }
     public static SafeBody Parse(string? html, string? fallback = null)
@@ -87,8 +93,7 @@ public static class SafeContent
                 }
                 if (n is IText leaf)
                 {
-                    string v = pre ? leaf.Data : Spaces.Replace(leaf.Data, " ");
-                    v = new string(v.Where(c => !IsDirectionControl(c)).ToArray());
+                    string v = NormalizeText(leaf.Data, pre);
                     if (v.Length > 0)
                     {
                         result.Add(new("#", v));

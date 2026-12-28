@@ -1,6 +1,8 @@
 # LockedIn and New Outlook for Windows
 
-**1.0.0 preview · December 2026.** This table uses the [Microsoft feature comparison](https://support.microsoft.com/en-us/outlook/getstarted/feature-comparison-between-new-outlook-and-classic-outlook) and [Windows orientation](https://support.microsoft.com/en-us/outlook/getstarted/getting-started-with-the-new-outlook-for-windows) as references. The attachment contained no Outlook screenshots. The Windows controls, branding and icon were created independently. Visual similarity is an approximation. See [Tests](Tests.md) for the precise scope of each result.
+**1.1.0 preview · December 2026.** This table uses the [Microsoft feature comparison](https://support.microsoft.com/en-us/outlook/getstarted/feature-comparison-between-new-outlook-and-classic-outlook) and [Windows orientation](https://support.microsoft.com/en-us/outlook/getstarted/getting-started-with-the-new-outlook-for-windows) as references. The attachment contained no Outlook screenshots. The Windows controls, branding and icon were created independently. Visual similarity is an approximation. See [Tests](Tests.md) for the precise scope of each result.
+
+Version 1.1 preserves the C# WPF interface and profile format. It moves text normalization, message previews and IMAP inventory comparison to a [Rust library with a C# fallback](Rust.md).
 
 ## Mail and desktop
 

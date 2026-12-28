@@ -47,7 +47,8 @@ public static class Words
         _ => L("Weekdays", "أيام العمل")
     };
     public static string Clean(string? s, int max = 500) =>
-        string.IsNullOrEmpty(s) ? "" : new string(s.Take(max).Where(c => !char.IsControl(c) && !IsDirectionControl(c)).ToArray()).Trim();
+        string.IsNullOrEmpty(s) || max <= 0 ? "" : RustCore.Text(s, Math.Min(max, s.Length), RustCore.TextMode.Header)
+            ?? new string(s.Take(max).Where(c => !char.IsControl(c) && !IsDirectionControl(c)).ToArray()).Trim();
     public static bool IsDirectionControl(char c) => c is >= '\u202A' and <= '\u202E' or >= '\u2066' and <= '\u2069' or '\u200E' or '\u200F';
     public static string LocalTitle => L("On this computer", "على هذا الكمبيوتر");
     public static string AllAccounts => L("All accounts", "كل الحسابات");

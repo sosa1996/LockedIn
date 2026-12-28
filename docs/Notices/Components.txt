@@ -1,4 +1,4 @@
-LockedIn 1.0.0 for Windows x64
+LockedIn 1.1.0 for Windows x64
 Third-party software notices
 
 These notices apply to the named components. Packages and runtime files are used unmodified. The license documents and acknowledgments here are included in the executable and in the distribution folder. The public source locations below identify the corresponding upstream code. Opening a URL is optional.
@@ -40,6 +40,13 @@ SQLite 3.54.1 · public domain · https://www.sqlite.org/copyright.html
 SQLite3 Multiple Ciphers 2.8.0 · MIT · SQLite3MC/LICENSE
 https://github.com/utelle/SQLite3MultipleCiphers/tree/v2.8.0
 See SQLite3MC/THIRD_PARTY_NOTICES.md and SQLite3MC/licenses for bundled components and the Apache License 2.0 text used by the two managed packages above.
+
+Rust native library
+
+lockedin_core 1.1.0 · Original LockedIn code · No external Cargo crates
+Rust 1.101.0 standard library · MIT or Apache-2.0 with upstream notices and exceptions
+https://github.com/rust-lang/rust/tree/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library
+See Rust-Standard-Library.txt for the standard library copyright inventory, including toolchain dependencies, and Rust-Licenses.txt for license texts and the GNU target runtime exception. The full toolchain is not shipped with the application.
 
 Windows .NET runtime
 

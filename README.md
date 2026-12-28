@@ -1,8 +1,10 @@
 # LockedIn
 
-A standalone, ad-free mail client for Windows x64 with an encrypted local mailbox, calendar, contacts, tasks, and an English or Arabic interface. Built in C# with WPF and .NET 10. Outlook and Office are unnecessary.
+A standalone, ad-free mail client for Windows x64 with an encrypted local mailbox, calendar, contacts, tasks, and an English or Arabic interface. Built with a C# WPF interface on .NET 10 and a bundled Rust library for message text and IMAP inventory processing. Outlook and Office are unnecessary.
 
-**Version 1.0.0 · Preview for evaluation.** No live provider was connected during development. Before using this as your primary client, test with a secondary mailbox and keep your existing client and backups available. The [comparison and limitations](docs/Comparison.md) and [verification record](docs/Tests.md) identify the gaps.
+**Version 1.1.0 · Preview for evaluation.** No live provider was connected during development. Before using this as your primary client, test with a secondary mailbox and keep your existing client and backups available. The [comparison and limitations](docs/Comparison.md) and [verification record](docs/Tests.md) identify the gaps.
+
+The [Rust migration and benchmarks](docs/Rust.md) cover the changed processing paths, native loading and managed fallback. The desktop UI and profile format are unchanged. No Rust installation is needed to run the application.
 
 ![LockedIn inbox in the light theme](docs/inbox.png)
 
@@ -48,18 +50,18 @@ Search runs across cached folders in the selected account. The initial sync brin
 
 ## Build from the source archive or Git
 
-Use Windows x64, PowerShell 7.4 or newer, a [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0) and the standard Windows .NET Framework 4.x compiler. This build used SDK 10.0.405. Run in the source root with access to NuGet.org. A local SDK in .tools\dotnet takes precedence. Run as a normal signed-in user so DPAPI and WPF work.
+Use Windows x64, PowerShell 7.4 or newer, a [.NET 10 SDK](https://dotnet.microsoft.com/en-us/download/dotnet/10.0), a stable Windows x64 Rust toolchain (1.85 or newer) with its linker, and the standard Windows .NET Framework 4.x compiler. This build used SDK 10.0.405 and Rust 1.101.0 GNU. If Rust is unavailable, run **.\scripts\GetRust.ps1** once to download the hash-checked Windows GNU toolchain to this checkout only. Run in the source root with access to NuGet.org. A local SDK in .tools\dotnet takes precedence. Run as a normal signed-in user so DPAPI and WPF work.
 
 ~~~powershell
 .\Build.ps1 -Audit -LoadTest
 ~~~
 
-This restores locked dependencies, builds the app and tests, audits packages, runs isolated checks including 100,000 messages, publishes the compressed self-contained executable, builds and verifies Setup, and generates both ZIPs and checksums in **artifacts\Release**. The EXE may extract runtime components to a per-user temporary directory. **-CompileOnly** skips tests and packaging. **-NoRestore** reuses an existing self-contained restore. Rebuilds can differ in timestamps, toolchain, runtime and signatures. Use the checksum file from the same build.
+This builds the Rust library offline, runs its unit tests, restores locked .NET dependencies, builds the app and tests, audits packages, runs isolated checks including 100,000 messages, publishes the compressed self-contained executable, builds and verifies Setup, and generates both ZIPs and checksums in **artifacts\Release**. The EXE may extract runtime components to a per-user temporary directory. **-CompileOnly** skips tests and packaging. **-NoRestore** reuses an existing self-contained restore. Rebuilds can differ in timestamps, toolchain, runtime and signatures. Use the checksum file from the same build.
 
 **-SignUpdate** is optional and only works with the original Windows-protected publishing key. The private key is excluded from source control and all archives. To start a separate distribution from a fresh copy, run **.\scripts\ReleaseKey.ps1 -ReplacePublicKey** before its first build, protect the resulting .local directory, and build with **-SignUpdate**. Existing clients will not trust that new key. Increment the three-part version in Directory.Build.props for future updates. Add new project files explicitly to SourceFiles.txt.
 
 ## Project guide
 
-[Architecture and provider requirements](docs/Design.md) · [Feature comparison](docs/Comparison.md) · [Security review](docs/Security.md) · [Dependency notices](docs/Notices/Components.txt) · [Tests](docs/Tests.md) · [Checklist](docs/Checklist.md) · [Engineering log](docs/Progress.md)
+[Architecture and provider requirements](docs/Design.md) · [Feature comparison](docs/Comparison.md) · [Security review](docs/Security.md) · [Dependency notices](docs/Notices/Components.txt) · [Tests](docs/Tests.md) · [Checklist](docs/Checklist.md) · [Engineering log](docs/Progress.md) · [Rust performance report](docs/Rust.md)
 
 The app is independent of Microsoft. Each bundled third-party component retains its own license. No additional distribution license for the original project code has been selected.

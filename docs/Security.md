@@ -1,6 +1,6 @@
 # LockedIn security and privacy review
 
-Reviewed for the Windows x64 1.0.0 preview, 28 December 2026 UTC. Scope covered the application source, installer, build dependencies and controlled tests. This is an engineering review. It does not establish absence of vulnerabilities, replace an independent assessment or certify production use.
+Reviewed for the Windows x64 1.1.0 preview, 28 December 2026 UTC. Scope covered the application source, installer, build dependencies and controlled tests. This is an engineering review. It does not establish absence of vulnerabilities, replace an independent assessment or certify production use.
 
 ## Network boundaries
 
@@ -43,6 +43,12 @@ Import parsers run in-process. Only use MSG and PST from trusted sources. Resour
 | Dangerous file names or a failed security mark | Reject unsafe names and paths. Stage and verify the download mark before replacement. Enforce EML and CSV export extensions. |
 | Callback ambiguity | Limit header sizes and time, validate the single Host header within the header section, reject duplicate codes and verify state. |
 | Update tampering | Check RSA-PSS/SHA-256 manifest signature with the embedded public key, reject old versions, verify the installer digest during staging and immediately before launch. |
+
+## Native code review for 1.1
+
+The [Rust processing module](Rust.md) receives text and integer arrays in memory. It has no application-level file access, network, credential handling or configuration. It returns status bytes or a text length. C# remains responsible for every HTML policy, provider call and database mutation. Review the caller's pinned buffers together with the Rust slice preconditions whenever the ABI changes. Before loading, the client checks the DLL against the hash embedded at build time. This protects against a mismatched payload within an otherwise trusted installation. Tests with missing and corrupt DLLs selected the managed fallback. The packaged self-test requires the Rust path to work.
+
+The release toolchain was Rust 1.101.0 for x86_64-pc-windows-gnu. The build checks that Cargo resolves exactly one local package with zero dependencies, and uses locked offline mode. The optional compiler bootstrap pins SHA-256 for rustc, cargo, rust-std and rust-mingw from the [official distribution](https://static.rust-lang.org/dist/2026-12-24/channel-rust-stable.toml). Upstream notices for the standard library and GNU target ship with the application. The NuGet advisory scan does not cover the compiler or Rust standard library.
 
 ## Dependency and delivery review
 

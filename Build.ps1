@@ -12,6 +12,7 @@ if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Build on Wi
 Push-Location -LiteralPath $PSScriptRoot
 try {
     . .\scripts\Env.ps1
+    & .\scripts\Rust.ps1 -Test:(-not $CompileOnly)
     $tests = '.\tests\LockedIn.Tests.csproj'
     $testHost = '.\tests\bin\Release\net10.0-windows\win-x64\LockedIn.Tests.exe'
     $root = $PSScriptRoot
@@ -22,6 +23,8 @@ try {
     if ($CompileOnly) { return }
     if ($Audit) { & .\scripts\Audit.ps1 }
 
+    & $testHost --managed --core-only
+    if ($LASTEXITCODE -ne 0) { throw "Managed fallback checks failed ($LASTEXITCODE)." }
     $testArguments = @('--ui')
     if ($LoadTest) { $testArguments += '--load' }
     & $testHost @testArguments

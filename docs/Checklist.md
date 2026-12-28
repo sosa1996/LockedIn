@@ -67,7 +67,15 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Observe zero instrumented managed socket or DNS attempts in synthetic offline WPF and MIME sessions.
 - [ ] Independent review, whole-system traffic capture, hostile file stress testing, provider security review and long-running diagnostics.
 
-## 8. Delivery
+## 8. Rust integration
+
+- [x] Benchmark the existing C# implementation and compare complete MIME parsing and isolated text and inventory loops.
+- [x] Migrate text cleanup, preview generation and IMAP inventory to an offline-built Rust library. Preserve the C# interface and SQLite schema.
+- [x] Check native arguments, all UTF-16 code units, multilingual text, parallel calls and a 100,000-UID snapshot against the original algorithms.
+- [x] Run Rust unit tests, the WPF suite in both modes, the standalone EXE with its bundled DLL, and missing and corrupt DLL fallback checks.
+- [ ] Measure wall-clock synchronization and resource use against large live IMAP accounts.
+
+## 9. Delivery
 
 - [x] Build and exercise the standalone x64 host and installer isolation checks on Windows 10.
 - [x] Document installation, account setup, security findings, comparison, tested behavior, licensing and gaps.

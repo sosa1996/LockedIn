@@ -25,7 +25,8 @@ public static class MailCodec
         }
         return message;
     }
-    public static string Preview(string text) => Clean(Regex.Replace(text[..Math.Min(720, text.Length)], @"\s+", " "), 285);
+    public static string Preview(string text) =>
+        RustCore.Text(text, Math.Min(720, text.Length), RustCore.TextMode.Preview) ?? Clean(Regex.Replace(text[..Math.Min(720, text.Length)], @"\s+", " "), 285);
     public static string HeaderAddresses(InternetAddressList people) => Clean(people.ToString(), 4000);
     public static ParsedMail Parse(byte[] raw, bool files = true)
     {

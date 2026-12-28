@@ -12,7 +12,7 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
-    <Version>1.0.0</Version>
+    <Version>1.1.0</Version>
     <Authors>LockedIn</Authors>
     <Product>LockedIn</Product>
     <SatelliteResourceLanguages>en;ar</SatelliteResourceLanguages>

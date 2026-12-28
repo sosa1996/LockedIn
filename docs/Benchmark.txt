@@ -1,0 +1,16 @@
+LockedIn 1.1.0, Windows x64
+scripts/Benchmark.ps1
+3 warmups, 9 measured repetitions per row, median elapsed time and allocated managed bytes.
+PASS   1  Verified Rust library loaded and ABI matched
+PROFILE original headers 4096  2.974 ms  1868224 managed bytes  checksum 159400
+PROFILE original HTML leaves 4096  15.633 ms  4349888 managed bytes  checksum 608928
+PROFILE original previews 4096  62.925 ms  19038656 managed bytes  checksum 1134592
+PROFILE original IMAP UIDs 100000  38.146 ms  38354704 managed bytes  checksum 179492
+PROFILE hybrid headers 4096  0.201 ms  425664 managed bytes  checksum 159400
+PROFILE hybrid HTML leaves 4096  0.675 ms  1307968 managed bytes  checksum 608928
+PROFILE hybrid previews 4096  1.784 ms  2359296 managed bytes  checksum 1134592
+PROFILE hybrid IMAP UIDs 100000  4.864 ms  2094528 managed bytes  checksum 179492
+PASS   1  Managed fallback active
+PROFILE managed MIME 512  38.932 ms  40202736 managed bytes  checksum 958208
+PASS   1  Verified Rust library loaded and ABI matched
+PROFILE hybrid MIME 512  15.306 ms  34713600 managed bytes  checksum 958208
