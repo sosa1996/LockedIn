@@ -1,0 +1,28 @@
+Setting up an account
+
+Use Add account below the folder list. Enter your primary mailbox address and the display name you want recipients to see. Check the suggested provider. For Microsoft 365 or Google Workspace on a custom domain, select Microsoft or Google manually. This build contains no developer-owned OAuth registration. Microsoft and Google each require a desktop app registration you or your organization control.
+
+Microsoft
+
+1. In the Microsoft Entra admin center open App registrations, then New registration. Choose a name for your desktop application and the audience that includes accounts in any organizational directory and personal Microsoft accounts. The client uses the common endpoint.
+2. In Authentication add a Mobile and desktop applications platform and register http://localhost as the redirect URI. Use the public client authorization code flow. Do not create a web application secret for this app.
+3. Add delegated Microsoft Graph permissions User.Read, Mail.ReadWrite and Mail.Send. The app also requests offline_access. Optional switches use Calendars.ReadWrite for calendar access and MailboxSettings.ReadWrite for automatic replies. Some organizations require administrator consent.
+4. Copy the Application (client) ID into LockedIn. Click Sign in, verify the site login.microsoftonline.com in your browser and consent. Return to the app. Your primary email or user principal name must match the account.
+5. For a shared mailbox add a separate account with your own sign-in and fill in Shared mailbox address. Grant Mail.ReadWrite.Shared and Mail.Send.Shared, plus the required Exchange mailbox access and send rights. Shared mailboxes here are mail-only.
+https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app
+https://learn.microsoft.com/en-us/graph/permissions-reference
+
+Google
+
+1. In your Google Cloud project enable the Gmail API. Enable the Google Calendar API if you want calendar events. Configure the Google Auth Platform audience and consent. Add your address as a test user when required.
+2. Create an OAuth client of type Desktop app. Enter its client ID and the associated desktop client secret if one is issued. Never enter a Google account password in these fields.
+3. Choose your optional access and click Sign in. Check accounts.google.com in your browser. The app uses a temporary 127.0.0.1 return address, offline access and gmail.modify. The optional scopes are calendar.events and gmail.settings.basic.
+4. Restricted scopes, testing-mode refresh token expiry and Workspace controls may require reauthorization or provider approval. Reconnect from Settings > Accounts.
+https://developers.google.com/identity/protocols/oauth2/native-app
+https://developers.google.com/workspace/gmail/api/auth/scopes
+
+Other providers
+
+Use IMAP and SMTP for Yahoo or iCloud, with a provider-issued app password when required. Confirm both server names and usernames against the provider's documentation. Use TLS on connect for IMAP 993, POP3 995 or SMTP 465, or mandatory STARTTLS where specified, typically SMTP 587. If a separate SMTP password is left blank the incoming password is used on both servers. Both servers must pass certificate validation and login. POP requires UIDL. It leaves the originals on the server. Use only aliases your provider permits.
+
+Work offline prevents sync and sign-in. Drafts, scheduled sends and reminders are local. Keep LockedIn open, including minimized, for scheduled work. Check the bell and Outbox for failures. If delivery is uncertain, check the provider's Sent Items before retrying. Removing an account deletes downloaded copies on this PC. Export local mail first.

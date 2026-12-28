@@ -1,0 +1,372 @@
+using System.Net.NetworkInformation;
+using System.ComponentModel;
+
+namespace LockedIn;
+
+public sealed partial class MainWindow
+{
+    Synchronizer syncer = null!;
+    readonly DispatcherTimer heartbeat = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
+    readonly DispatcherTimer flushDelay = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(700) };
+    CancellationTokenSource network = new();
+    Forms.NotifyIcon? tray;
+    System.Drawing.Icon? trayIcon;
+    long nextFull, nextWake, nextUpdate;
+    bool running, queued, backfill;
+    bool closing;
+    readonly List<string> activity = [];
+    DateTime lastDay = DateTime.Today;
+
+    partial void StartServices()
+    {
+        syncer = new Synchronizer(vault);
+        if (TestMode)
+            return;
+        autoRead.Tick += AutoReadTick;
+        heartbeat.Tick += Heartbeat;
+        flushDelay.Tick += (_, _) => { flushDelay.Stop(); _ = RunSync(false, false); };
+        NetworkChange.NetworkAvailabilityChanged += Availability;
+        heartbeat.Start();
+        if (!prefs.Offline && accounts.Count > 0)
+            _ = RunSync(true, false);
+        CheckPackage(false);
+        nextUpdate = Now + 86400;
+    }
+    partial void StopServices()
+    {
+        closing = true;
+        network.Cancel();
+        if (!TestMode && readyUpdate is { } update)
+        {
+            try
+            {
+                DesktopIntegration.RunStaged(update.File, update.Info);
+            }
+            catch (Exception ex) { MessageBox.Show(Problems.Describe(ex), AppTitle); }
+        }
+        NetworkChange.NetworkAvailabilityChanged -= Availability;
+        foreach (var t in new[] { heartbeat, flushDelay, autoRead, searchDelay, resizeDelay, toastTimer })
+            t.Stop();
+        suggestions.IsOpen = false;
+        if (tray != null)
+        {
+            tray.Visible = false;
+            tray.Dispose();
+            trayIcon?.Dispose();
+        }
+    }
+    partial void BeforeClose(CancelEventArgs e)
+    {
+        if (closing)
+            return;
+        foreach (var compose in OwnedWindows.OfType<Window>().Where(w => w is IDraftWindow).OfType<IDraftWindow>().ToList())
+        {
+            try
+            {
+                compose.Persist();
+            }
+            catch (Exception ex) { Dialogs.Info(this, AppTitle, Problems.Describe(ex)); e.Cancel = true; return; }
+        }
+        if (vault.Value<long>("SELECT 1 FROM letters WHERE delivery=2 LIMIT 1") == 1 && !TestMode)
+        {
+            if (!Dialogs.Confirm(this, L("Mail is being sent", "جارٍ إرسال البريد"),
+                L("Closing now may interrupt delivery. On restart, check Sent Items before retrying.", "قد يؤدي الإغلاق الآن إلى مقاطعة الإرسال. تحقق من العناصر المرسلة قبل إعادة المحاولة عند البدء مجددًا."), CloseText))
+            {
+                e.Cancel = true;
+                return;
+            }
+        }
+        closing = true;
+    }
+    void Availability(object? sender, NetworkAvailabilityEventArgs e)
+    {
+        if (e.IsAvailable && !closing)
+            Dispatcher.InvokeAsync(() => { if (!prefs.Offline && !closing) _ = RunSync(true, false); });
+    }
+    partial void NetworkChanged()
+    {
+        network.Cancel();
+        network.Dispose();
+        network = new CancellationTokenSource();
+        if (!prefs.Offline && !TestMode)
+            _ = RunSync(true, false);
+    }
+    void Heartbeat(object? sender, EventArgs e)
+    {
+        if (closing)
+            return;
+        try
+        {
+            if (Now >= nextWake)
+            {
+                nextWake = Now + 25;
+                var wake = vault.Wake(Now);
+                if (wake.Count > 0)
+                {
+                    Notify(L("Mail reminders", "تذكيرات البريد"), L($"{wake.Count} messages are due.", $"حان موعد {wake.Count} رسالة."));
+                    if (page == Page.Mail)
+                        Reload(Selected?.Id);
+                }
+                CheckOrganizerReminders();
+                if (lastDay != DateTime.Today)
+                {
+                    lastDay = DateTime.Today;
+                    DrawDay();
+                    if (page != Page.Mail)
+                        DrawPage();
+                }
+            }
+            if (Now >= nextUpdate)
+            {
+                nextUpdate = Now + 86400;
+                CheckPackage(false);
+            }
+            if (prefs.Offline || accounts.Count == 0 || running)
+                return;
+            if (Now >= nextFull || backfill && Now >= nextFill)
+            {
+                _ = RunSync(true, false);
+            }
+            else if (queued || vault.HasDue())
+            {
+                _ = RunSync(false, false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Toast(Problems.Describe(ex)); }
+    }
+    long nextFill;
+    partial void QueueSync()
+    {
+        if (prefs.Offline || TestMode)
+            return;
+        queued = true;
+        flushDelay.Stop();
+        flushDelay.Start();
+    }
+    partial void SyncNow()
+    {
+        if (accounts.Count == 0)
+        {
+            AccountEditor();
+            return;
+        }
+        if (prefs.Offline)
+        {
+            Toast(L("Work offline is on.", "وضع العمل دون اتصال مفعّل."), L("Go online", "الاتصال"), ToggleOffline);
+            return;
+        }
+        if (TestMode)
+            return;
+        if (running)
+        {
+            Toast(L("Sync in progress", "المزامنة قيد التقدم"));
+            return;
+        }
+        _ = RunSync(true, true);
+    }
+    async Task RunSync(bool pull, bool manual)
+    {
+        if (running || closing || prefs.Offline || TestMode)
+            return;
+        var ct = network.Token;
+        running = true;
+        queued = false;
+        try
+        {
+            if (pull)
+            {
+                nextFull = Now + Math.Clamp(prefs.Interval, 1, 120) * 60L;
+                backfill = false;
+                if (manual)
+                    Toast(L("Syncing mail…", "جارٍ مزامنة البريد…"));
+            }
+            var plan = prefs.Copy();
+            var senders = accounts.Where(a => a.Enabled && (pull || vault.Due(a.Id).Count > 0 || vault.PendingFor(a.Id).Count > 0)).ToList();
+            using var concurrency = new SemaphoreSlim(3, 3);
+            var work = senders.Select(a => Task.Run(async () =>
+            {
+                await concurrency.WaitAsync(ct);
+                try
+                {
+                    return await syncer.Run(a, plan, pull, manual, ct);
+                }
+                finally { concurrency.Release(); }
+            }, ct)).ToList();
+            var results = await Task.WhenAll(work);
+            if (closing || ct.IsCancellationRequested)
+                return;
+            int changes = 0, newItems = 0, issues = 0;
+            foreach (var r in results.OfType<SyncResult>())
+            {
+                changes += r.Modified;
+                newItems += r.NewMail;
+                issues += r.Problems.Length;
+                if (pull && r.More)
+                {
+                    backfill = true;
+                    nextFill = Now + 20;
+                }
+            }
+            if (page == Page.Mail)
+            {
+                if (changes > 0 || vault.HasDue() || issues > 0 || manual)
+                    Reload(Selected?.Id);
+                else if (pull)
+                    DrawFolders();
+            }
+            else if (page == Page.Calendar && pull)
+                DrawPage();
+            if (prefs.MyDay && pull)
+                DrawDay();
+            if (newItems > 0)
+                Notify(AppTitle, L($"{newItems} new unread messages", $"لديك {newItems} رسائل جديدة غير مقروءة"));
+            if (issues > 0)
+                Toast(L("Some changes need attention.", "تحتاج بعض التغييرات إلى مراجعة."), L("Details", "التفاصيل"), () => Activity(), 8);
+            else if (manual)
+                Toast(L("Sync finished", "اكتملت المزامنة"));
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { if (!closing) Toast(Problems.Describe(ex)); }
+        finally { running = false; }
+    }
+    void EnsureTray()
+    {
+        if (tray != null || TestMode)
+            return;
+        using var resource = Application.GetResourceStream(new Uri("pack://application:,,,/LockedIn;component/Assets/LockedIn.ico")).Stream;
+        trayIcon = new System.Drawing.Icon(resource, 32, 32);
+        tray = new Forms.NotifyIcon { Icon = trayIcon, Text = AppTitle };
+        var menu = new Forms.ContextMenuStrip();
+        menu.Items.Add(L("Open LockedIn", "فتح LockedIn"), null, (_, _) => ShowFromTray());
+        menu.Items.Add(NewMailText, null, (_, _) => { ShowFromTray(); Compose(); });
+        menu.Items.Add(L("Sync", "مزامنة"), null, (_, _) => SyncNow());
+        menu.Items.Add(L("Exit", "خروج"), null, (_, _) => { ShowFromTray(); Close(); });
+        tray.ContextMenuStrip = menu;
+        tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
+        tray.BalloonTipClicked += (_, _) => ShowFromTray();
+        tray.BalloonTipClosed += (_, _) => { if (IsVisible && tray != null) tray.Visible = false; };
+    }
+    partial void MinimizeToTray()
+    {
+        EnsureTray();
+        if (tray == null)
+            return;
+        tray.Visible = true;
+        Hide();
+    }
+    void ShowFromTray()
+    {
+        Show();
+        WindowState = WindowState.Normal;
+        Activate();
+        if (tray != null)
+            tray.Visible = false;
+    }
+    void Notify(string title, string body)
+    {
+        activity.Insert(0, DateTime.Now.ToString("t") + "  " + title + " · " + body);
+        if (activity.Count > 24)
+            activity.RemoveAt(activity.Count - 1);
+        if (TestMode || !prefs.Notifications)
+            return;
+        if (IsActive)
+            Toast(body);
+        else
+        {
+            EnsureTray();
+            if (tray != null)
+            {
+                tray.Visible = true;
+                tray.ShowBalloonTip(4500, title, body, Forms.ToolTipIcon.None);
+            }
+        }
+        if (prefs.Sounds)
+            System.Media.SystemSounds.Asterisk.Play();
+    }
+    partial void Activity()
+    {
+        var s = new Sheet(this, L("Reminders and sync activity", "التذكيرات ونشاط المزامنة"), 550);
+        s.ReadOnly();
+        if (accounts.Count == 0)
+            s.Add(Note(L("No accounts connected.", "لا توجد حسابات متصلة.")));
+        foreach (var a in accounts)
+        {
+            var state = vault.Get<SyncResult>("status", a.Id);
+            var label = syncer.Busy(a.Id) ? L("Syncing…", "جارٍ التزامن…") : !a.Enabled ? L("Paused", "متوقف مؤقتًا") :
+                state == null ? L("No sync yet", "لم تتم المزامنة بعد") : When(state.Completed);
+            int pending = vault.PendingFor(a.Id).Count;
+            s.Add(Txt(a.Address, 15, "Text", true), Note(label + " · " + L($"{pending} pending changes", $"تغييرات معلقة {pending}")));
+            if (pending > 0)
+                s.Add(Outline(L("Review pending changes", "مراجعة التغييرات المعلقة"), () => ReviewChanges(s, a)).Space(0, 1, 0, 8));
+            if (state != null)
+            foreach (string issue in state.Problems)
+                s.Add(Txt(issue, 13, "Danger", false, true).Space(0, 0, 0, 6));
+            s.Add(Line().Space(0, 5, 0, 12));
+        }
+        if (activity.Count != 0)
+            s.Add(Txt(L("Recent notifications", "الإشعارات الأخيرة"), 15, "Text", true));
+        foreach (string text in activity)
+            s.Add(Note(text));
+        if (accounts.Count > 0)
+            s.Buttons.Children.Insert(0, Btn(L("Sync now", "مزامنة الآن"), () => { s.Close(); SyncNow(); }, SyncIcon, true).Space(0, 0, 8, 0));
+        s.ShowDialog();
+    }
+    void ReviewChanges(Sheet parent, Account a)
+    {
+        var list = vault.PendingFor(a.Id);
+        if (list.Count == 0)
+        {
+            parent.Close();
+            return;
+        }
+        var sheet = new Sheet(parent, L("Pending changes", "التغييرات المعلقة"), 540, L("Stop retrying", "إيقاف المحاولات"));
+        sheet.Add(Txt(a.Address, 15, "Text", true), Note(L(
+            $"Stop retrying all {list.Count} changes for this account? Your next sync will restore server state where available. Already applied changes cannot be undone. Drafts and queued sends are unaffected.",
+            $"هل تريد إيقاف محاولات تطبيق كل التغييرات المعلقة وعددها {list.Count} لهذا الحساب؟ ستستعيد المزامنة التالية حالة الخادم حيثما أمكن. لا يمكن التراجع عن التغييرات التي طُبقت. لن تتأثر المسودات أو الرسائل بانتظار الإرسال.")));
+        foreach (var p in list.Take(40))
+        {
+            var description = p.Change switch
+            {
+                Change.Flag => p.Value == "1" ? L("Flag", "تعليم") : L("Unflag", "إلغاء العلامة"),
+                Change.Read => p.Value == "1" ? L("Mark read", "تحديد كمقروء") : L("Mark unread", "تحديد كغير مقروء"),
+                Change.Move => L("Move to ", "نقل إلى ") + Folders.Title(p.Value),
+                _ => L("Create folder ", "إنشاء مجلد ") + p.Value
+            };
+            sheet.Add(Txt(description, 14, "Text", true, true));
+            if (p.Letter != 0)
+                sheet.Add(Note(vault.LetterById(p.Letter)?.Line2 ?? ""));
+        }
+        if (list.Count > 40)
+            sheet.Add(Note(L($"And {list.Count - 40} more…", $"و{list.Count - 40} أخرى…")));
+        sheet.Submit = () =>
+        {
+            if (running || syncer.Busy(a.Id))
+                throw new UserProblem(L("Wait for the current sync to finish.", "انتظر انتهاء المزامنة الجارية."));
+            vault.StopRetrying(a.Id, list);
+            return Task.FromResult(true);
+        };
+        if (sheet.ShowDialog() == true)
+        {
+            parent.Close();
+            nextFull = 0;
+        }
+    }
+    void AutoReadTick(object? sender, EventArgs e)
+    {
+        autoRead.Stop();
+        if (page != Page.Mail || Selected == null || Selected.Read || Selection.Length != 1 || !IsActive || WindowState == WindowState.Minimized)
+            return;
+        var m = Selected;
+        vault.Modify(m.Id, Change.Read, "1");
+        m.Read = true;
+        messages.Items.Refresh();
+        DrawFolders();
+        QueueSync();
+    }
+    partial void CheckOrganizerReminders();
+    partial void CheckPackage(bool manual);
+}
+internal interface IDraftWindow
+{
+    void Persist();
+}

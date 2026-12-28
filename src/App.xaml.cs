@@ -1,0 +1,102 @@
+namespace LockedIn;
+
+public partial class App : Application
+{
+    public static string DataDirectory => IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LockedIn", "Profile");
+    internal bool TestHost
+    {
+        get; init;
+    }
+    Mutex? instance;
+    protected override void OnExit(ExitEventArgs e)
+    {
+        instance?.Dispose();
+        base.OnExit(e);
+    }
+    // Installer and source builds can check the packaged runtime without using a normal
+    // profile, configuring Windows integration, loading mail, or contacting a service.
+    async Task VerifyStandalone()
+    {
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+        int result = 11;
+        var temp = Directory.CreateTempSubdirectory("LockedIn.Verify-");
+        try
+        {
+            var w = new MainWindow(temp.FullName, true)
+            {
+                WindowStartupLocation = WindowStartupLocation.Manual,
+                Left = -20000,
+                Top = -20000,
+                ShowActivated = false,
+                ShowInTaskbar = false,
+                Visibility = Visibility.Hidden,
+                Opacity = 0
+            };
+            try
+            {
+                w.Show();
+                await w.CurrentQuery.WaitAsync(TimeSpan.FromSeconds(15));
+                w.UpdateLayout();
+                if (w.accounts.Count != 0 || w.rows.Count != 0 || w.ActualWidth <= 0 || w.vault.Value<string>("PRAGMA quick_check") != "ok")
+                    throw new InvalidOperationException();
+                w.vault.Put("check", "version", Environment.Version.Major);
+                using var icon = GetResourceStream(new Uri("pack://application:,,,/LockedIn;component/Assets/LockedIn.ico")).Stream;
+                if (LockedIn.MainWindow.Document("Notices.Components.txt").Length < 100 || LockedIn.MainWindow.Document("Help.Account-setup.txt").Length < 100)
+                    throw new InvalidDataException();
+                if (icon.Length < 50 || typeof(App).Assembly.GetManifestResourceInfo("LockedIn.UpdateKey.pem") == null)
+                    throw new InvalidDataException();
+            }
+            finally { w.Close(); }
+            result = 12;
+            using (var db = new Vault(temp.FullName))
+            {
+                if (db.Get<int>("check", "version") != Environment.Version.Major)
+                    throw new InvalidDataException();
+            }
+            result = 0;
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { /* exit status only */ }
+        finally
+        {
+            try
+            {
+                temp.Delete(true);
+            }
+            catch (IOException) { if (result == 0) result = 13; }
+            Shutdown(result);
+        }
+    }
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        if (TestHost)
+            return;
+        base.OnStartup(e);
+        Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (e.Args is ["--self-test"])
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            _ = VerifyStandalone();
+            return;
+        }
+        instance = new Mutex(true, @"Local\LockedIn.Desktop." + System.Security.Principal.WindowsIdentity.GetCurrent().User?.Value, out bool first);
+        if (!first)
+        {
+            MessageBox.Show(L("LockedIn is already running. Check the taskbar or notification area.", "التطبيق قيد التشغيل. راجع شريط المهام أو منطقة الإعلام."), AppTitle);
+            Shutdown();
+            return;
+        }
+        try
+        {
+            var window = new MainWindow(DataDirectory);
+            MainWindow = window;
+            window.Show();
+            if (e.Args.Contains("--minimized"))
+                window.WindowState = WindowState.Minimized;
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(L("LockedIn could not start. No profile was reset.", "تعذر بدء التشغيل. لم تتم إعادة تعيين الملف الشخصي.") + "\n" + Problems.Describe(ex), AppTitle, MessageBoxButton.OK, MessageBoxImage.Error);
+            Shutdown(1);
+        }
+    }
+}

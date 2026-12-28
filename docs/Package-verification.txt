@@ -1,0 +1,36 @@
+LockedIn 1.0.0 / Windows x64
+NuGet review, December 2026
+Re-run scripts/Audit.ps1 after locked win-x64 restore on a connected Windows build machine.
+The advisory query covers direct and transitive application packages in the lock file.
+The SHA-256 values below cover downloaded .nupkg archives, including the two runtime packs.
+dotnet nuget verify --all checks the signatures. See Security.md for scope and residual risks.
+
+NuGet reported no known vulnerabilities in the application package graph.
+AngleSharp 1.11.4  SHA256 97EBCBBA4BC958C21F8845ABD5D7D34CFBACA81C7D40B9F6AF41B7E6C8611F74
+Ical.Net 5.2.4  SHA256 02DD43536B9862E7E5427432EC213636B00CBE9D34435154B1E61DBFF5A9DC7B
+MailKit 5.2.0  SHA256 03BBDD7320FBF4D61D2C9E66D410ADBB9485C33F9FE5AD32BA33F5ABE29530D8
+Microsoft.Data.Sqlite.Core 10.0.16  SHA256 D410ADE3638A44449CD90EE01DD1DB5C07F1CF1B0545AD8011682F7FE16E1D26
+MimeKit.Core 5.2.0  SHA256 BB840F7489EF718D1D3194AAB3431E065E0592DA890FD1C9736B9C57064A250C
+OpenMcdf 3.4.0  SHA256 9CE74B7014F0354CA24BD9E95D4106C8FCED6BEEB6D1E7160C2312A6B029CE8F
+SQLite3MC.PCLRaw.bundle 2.8.0  SHA256 415A6DBC65A86E11623408E27C81221550E9750469C0D43ADB2755DE5FE9003F
+XstReader.Api 1.0.3  SHA256 5A23DEB4E9EB30D9AA56E6DFE5C46B6C70E270BBD752FF84BD48E0600D6F7C17
+NodaTime 3.2.2  SHA256 E19001C39F8C16183093DFE78F5A4AC7A433A6A8559830F147F3DCD5980FE548
+SQLite3MC.PCLRaw.lib 2.8.0  SHA256 589BD6D959D11F8DECB9598439109EAFA478B3F0B59D3BFC799E0F4E9482DAAD
+SQLite3MC.PCLRaw.provider 2.8.0  SHA256 1CAF30214945337F313464C7F6DE5F0B447805752D67E03AB9D25F67827053F7
+SQLitePCLRaw.core 3.0.2  SHA256 00AD5873BF32918DC7D09AB520DAB73B5C76EFC0AD7161FB745F6178A856BE7A
+Microsoft.NETCore.App.Runtime.win-x64 10.0.16  SHA256 E5ECD16B22CC7E7268A7974845E343F893749E17D60A0C5AF3913401C534BCFC
+Microsoft.WindowsDesktop.App.Runtime.win-x64 10.0.16  SHA256 78F2004AA778CD044CDCB0250B4D389FF12C5263EB3BE856DD2DB9991BD4ECB2
+Successfully verified package 'AngleSharp.1.11.4'.
+Successfully verified package 'Ical.Net.5.2.4'.
+Successfully verified package 'MailKit.5.2.0'.
+Successfully verified package 'Microsoft.Data.Sqlite.Core.10.0.16'.
+Successfully verified package 'MimeKit.Core.5.2.0'.
+Successfully verified package 'OpenMcdf.3.4.0'.
+Successfully verified package 'SQLite3MC.PCLRaw.bundle.2.8.0'.
+Successfully verified package 'XstReader.Api.1.0.3'.
+Successfully verified package 'NodaTime.3.2.2'.
+Successfully verified package 'SQLite3MC.PCLRaw.lib.2.8.0'.
+Successfully verified package 'SQLite3MC.PCLRaw.provider.2.8.0'.
+Successfully verified package 'SQLitePCLRaw.core.3.0.2'.
+Successfully verified package 'Microsoft.NETCore.App.Runtime.win-x64.10.0.16'.
+Successfully verified package 'Microsoft.WindowsDesktop.App.Runtime.win-x64.10.0.16'.

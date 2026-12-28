@@ -1,0 +1,75 @@
+# LockedIn development checklist
+
+Started before implementation on 27 December 2026. Updated 28 December 2026 UTC. A checked entry records a specific test or review. Unchecked entries include implemented features that still need validation. See [test output](Test-results.txt), [comparison](Comparison.md) and [security review](Security.md).
+
+## Baseline
+
+- [x] Read the supplied brief and check for screenshot references. No screenshots were included.
+- [x] Review Microsoft's Windows feature comparison, layout guidance and keyboard references.
+- [x] Record architecture, provider prerequisites and security boundaries in [Design.md](Design.md).
+
+## 1. Desktop
+
+- [x] Render original WPF desktop shell, icon, ribbon tabs, folders, favorites, account and unified views in isolated profiles.
+- [x] Test empty first run, scrolling retention, Focused and Other, avatars, paging, bulk selection and collapse.
+- [x] Exercise right, bottom and disabled reading panes in cozy, compact and roomy settings.
+- [x] Render light English, dark Arabic RTL and narrow My Day views. Change language and theme from settings.
+- [ ] Verify every shortcut and context menu, animations, splitter persistence, screen readers, system theme changes and accent contrast.
+- [ ] Validate mixed-DPI, multi-monitor window restoration and Windows 11 with physical displays. Obtain reference screenshots if available.
+
+## 2. Accounts
+
+- [x] Test Microsoft, Yahoo and iCloud presets, minimum scope selections, OAuth loopback rejection and simulated Google token renewal.
+- [x] Test Microsoft Graph MIME, moves, delta pagination, concurrent new arrivals and expired snapshot recovery in memory.
+- [x] Test Gmail MIME, history, multiple labels, moves and expired inventory recovery in memory.
+- [x] Exercise IMAP, POP3, SMTP and STARTTLS against local TLS peers, including an invalid certificate.
+- [ ] Verify live Outlook.com, Hotmail, Live, Microsoft 365, Exchange Online, Gmail, Yahoo, iCloud and custom servers.
+- [ ] Verify shared mailbox delegation, authorized alias delivery, automatic reconnect after long sleep, sync interval and revoked tokens.
+
+## 3. Mail
+
+- [x] Test MIME creation, aliases, reply and reply-all privacy, forwarding, HTML, files, receipt requests and SMTP envelope versus Bcc headers.
+- [x] Test composition, tables, inline CID images, draft reopening, future delivery state, undo and offline queue behavior.
+- [x] Exercise Graph large attachment and Gmail upload request formats, origin restrictions and unexpected offsets with mock services.
+- [x] Exercise thread grouping, classification, safe and blocked senders, first-match rules, read, flag, unpin, snooze, move and bulk archive.
+- [x] Test attachment safety, remote-image blocking, marked file replacement, EML byte retention, MSG fields and a seven-message PST import.
+- [ ] Exercise actual drag/drop, print, signatures, template insertion, timed auto-read and autosave, category UI, favorites and nested folder creation across providers.
+- [ ] Verify live scheduled delivery, receipts, shared sending, automatic replies, remote provider drafts, duplicate Sent behavior and notifications. Full provider draft editing remains unsupported.
+- [ ] Expand archive compatibility and malicious input testing. MSG and PST writing and OST are outside this release.
+
+## 4. Offline data
+
+- [x] Test DPAPI, encrypted restart and absence of plaintext test markers, parameterized bilingual FTS, suggestions, reminders and backup.
+- [x] Test interrupted sends, reservation by account, offline edit coalescing, rollback, stale review rejection and independent pending changes.
+- [x] Verify virtualization and page boundaries, 100,000 synthetic items, deep queries, indexed search, counts and database integrity.
+- [ ] Measure large attachments, real account backfill, RAM and CPU over extended use, disk-full conditions and concurrent failure recovery.
+
+## 5. Organizer
+
+- [x] Render day, workweek, week and month views and save a local event. Test DST, basic recurrence, ICS invitation and response.
+- [x] Simulate Microsoft and Google primary calendar pull, create, response, versioned edits, stale rejection and organizer cancellation.
+- [x] Save contacts, expand groups, round-trip CSV with Arabic, import common provider headers and skip duplicates.
+- [x] Create a task with My Day and test recurring task progression.
+- [ ] Validate live calendars, Teams provisioning, invitations, notifications and time zone transitions in provider clients.
+- [ ] Verify every autocomplete and task list command. Contacts and tasks currently stay local.
+
+## 6. Settings
+
+- [x] Open 18 settings pages, including accounts, vacation, signatures, appearance, notifications, language, keys, storage, startup, layout, compose, templates, rules, categories, junk, calendar, contacts and privacy.
+- [x] Save a sorting rule, restore protected preferences, clear eligible cache without deleting unsent drafts.
+- [x] Verify update default off, altered digest/version rejection and wrong-signer rejection.
+- [ ] Test Windows startup, tray, system sounds, real staged upgrade, update rollback and interactive uninstall under an isolated OS account.
+
+## 7. Security and performance
+
+- [x] Review code paths, dependencies and notices. Run NuGet advisory query and archive signature verification.
+- [x] Test passive content reconstruction, link rejection and retention of legitimate newsletters.
+- [x] Observe zero instrumented managed socket or DNS attempts in synthetic offline WPF and MIME sessions.
+- [ ] Independent review, whole-system traffic capture, hostile file stress testing, provider security review and long-running diagnostics.
+
+## 8. Delivery
+
+- [x] Build and exercise the standalone x64 host and installer isolation checks on Windows 10.
+- [x] Document installation, account setup, security findings, comparison, tested behavior, licensing and gaps.
+- [x] Verify the signed update manifest and all five SHA-256 entries, check both ZIPs and build from independently extracted source.
+- [ ] Complete interactive acceptance tests before replacing a primary mail client.

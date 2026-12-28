@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <!-- PerMonitorV2 is declared in the WPF manifest. WinForms is only used for the tray and screen inventory. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <OutputType>WinExe</OutputType>
+    <AssemblyName>LockedIn</AssemblyName>
+    <RootNamespace>LockedIn</RootNamespace>
+    <ApplicationIcon>Assets\LockedIn.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Description>Private desktop mail, calendar, people and tasks</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="MailKit" Version="5.2.0" />
+    <PackageReference Include="MimeKit.Core" Version="5.2.0" />
+    <PackageReference Include="Microsoft.Data.Sqlite.Core" Version="10.0.16" />
+    <PackageReference Include="SQLite3MC.PCLRaw.bundle" Version="2.8.0" />
+    <PackageReference Include="AngleSharp" Version="1.11.4" />
+    <PackageReference Include="Ical.Net" Version="5.2.4" />
+    <PackageReference Include="XstReader.Api" Version="1.0.3" />
+    <PackageReference Include="OpenMcdf" Version="3.4.0" />
+    <Resource Include="Assets\LockedIn.ico" />
+    <Resource Include="Assets\LockedIn.png" />
+    <EmbeddedResource Include="Assets\UpdateKey.pem" LogicalName="LockedIn.UpdateKey.pem" />
+    <EmbeddedResource Include="..\docs\Notices\**\*" LogicalName="Notices.%(Filename)%(Extension)" WithCulture="false" />
+    <EmbeddedResource Include="..\docs\Account-setup*.txt" LogicalName="Help.%(Filename)%(Extension)" WithCulture="false" />
+    <InternalsVisibleTo Include="LockedIn.Tests" />
+  </ItemGroup>
+</Project>
+
+

@@ -1,0 +1,189 @@
+LockedIn 1.0.0 pre-package verification on Windows 10 x64, 28 December 2026 UTC
+LockedIn.Tests.exe --ui --load
+All addresses, content and profiles created by the harness are test-only.
+The optional archive is the public Apache Tika fixture described in Tests.md.
+
+PASS   1  UNC, device, alternate stream and relative input paths rejected
+SQLite 3.54.1 / SQLite3MC SQLite3 Multiple Ciphers 2.8.0
+PASS   2  DPAPI credentials and account config round-trip
+PASS   3  threading includes only one account
+PASS   4  FTS prefix, sender, subject, Arabic, files, unread
+PASS   5  parameterized search handles query syntax
+PASS   6  recent sender lookup
+PASS   7  unified unread counts
+PASS   8  optimistic offline changes coalesce
+PASS   9  stale sync cannot override pending changes
+PASS  10  snooze and wake
+PASS  11  multiple changes roll back together
+PASS  12  stale delivery worker cannot claim a draft queued for a different account
+PASS  13  one atomic outbox claim
+PASS  14  protected settings backup and restore
+PASS  15  encrypted database has no plaintext header, marker or password
+PASS  16  encrypted restart preserves MIME and credentials
+PASS  17  interrupted submission held on restart and recovered to Drafts
+PASS  18  cache clearing preserves unsent work
+PASS  19  safe HTML keeps bilingual text and omits active and hidden branches
+PASS  20  only CID image references and eligible HTTPS links reach rendering
+PASS  21  URI policy rejects active, misleading and local destination forms
+PASS  22  filenames, device names, bidi overrides and executable signatures
+PASS  23  download content and Mark of the Web
+PASS  24  download replacement is marked and a blocked overwrite preserves the previous file
+PASS  25  reject alternate streams, network destinations and Windows shell file types
+PASS  26  trailing dot local URLs and plain text bidi override
+PASS  27  excessive markup uses bounded plaintext fallback before DOM construction
+PASS  28  MIME alias, multilingual subject, semicolon recipients and HTML
+PASS  29  attachment bytes and inline content ID preserved
+PASS  30  Bcc control and receipt request headers
+PASS  31  reject unauthorized identity and recipient header injection
+PASS  32  replying from Sent addresses the original visible recipients
+PASS  33  reply-all headers and Bcc isolation
+PASS  34  forward includes regular attachments and quotation
+PASS  35  genuine newsletters stay in the inbox
+PASS  36  explicit domain block routes to junk
+PASS  37  safe exact sender overrides domain block and honors local rule
+PASS  38  draft edit, future send and undo retain attachments
+PASS  39  MIME and remote image tests made no managed DNS or socket connection attempts
+PASS  40  EML import preserves original bytes and deduplicates local files
+PASS  41  MSG compound file conversion, text, sender and attachment
+PASS  42  MSG recipient table preserves To, Cc and Bcc, omits blind and unknown types from reply-all
+PST 7 messages, 0 skipped. 
+PASS  43  Apache Tika PST fixture imports locally without altering source
+PASS  44  Microsoft address detection and least-privilege defaults
+PASS  45  iCloud provider configuration
+PASS  46  Yahoo implicit TLS preset
+PASS  47  Graph tokens never attach to cleartext or other hosts
+PASS  48  OAuth callback state and exact loopback authority
+PASS  49  duplicate codes or hosts, body-only host and truncated callback rejected
+PASS  50  Google token renewal and rotation against in-memory HTTP handler
+PASS  51  Gmail label discovery, MIME decoding, Other and initial cursor
+PASS  52  Gmail history updates flags without duplicating messages
+PASS  53  Gmail move preserves an unrelated label
+PASS  54  Gmail submission encoding and accepted send recorded once
+PASS  55  Graph well-known folders and raw MIME
+PASS  56  Graph delta continuation and idempotent state refresh
+PASS  57  Graph move maps the returned identifier
+PASS  58  Graph MIME submission and acceptance
+PASS  59  uncertain POST is never retried automatically
+PASS  60  default transport refuses the untrusted loopback certificate before login
+PASS  61  POP3 over TLS, UIDL deduplication, leave mail on server
+PASS  62  SMTP STARTTLS precedes login and DSN covers both recipients
+PASS  63  SMTP envelope includes Bcc while the transmitted MIME omits Bcc
+PASS  64  invalid IMAP MIME is reported once without downloading it on every poll
+PASS  65  IMAP TLS fetch, flags and incremental recheck with UIDPLUS True
+PASS  66  IMAP STORE and MOVE preserve local identity with UIDPLUS True
+PASS  67  IMAP TLS fetch, flags and incremental recheck with UIDPLUS False
+PASS  68  IMAP STORE and MOVE preserve local identity with UIDPLUS False
+PASS  69  Graph mixed attachments, exact content ranges and no Graph token on the upload host
+PASS  70  untrusted upload URLs rejected before network access
+PASS  71  unexpected upload offset stops transfer
+PASS  72  Gmail media upload streams MIME without a second layer of base64
+PASS  73  multiple Gmail labels share one body, counts and folder search
+PASS  74  offline moves preserve their original Gmail label
+PASS  75  moving from a secondary label removes only that label
+PASS  76  expired Gmail history refreshes labels and retains mail during pagination
+PASS  77  completed Gmail inventory reconciles stale remote copies
+PASS  78  Graph incomplete page stored with continuation
+PASS  79  new Graph inbox mail arrives while older pages are still loading
+PASS  80  Graph expired delta keeps previous snapshot visible
+PASS  81  Graph refreshed snapshot keeps pending offline changes
+PASS  82  provider rejections hold dependent folders and messages without blocking unrelated changes
+PASS  83  stale review cannot discard newer edits
+PASS  84  stop retrying retains cached messages and schedules fresh inventory
+PASS  85  daily recurrence keeps wall time at daylight saving boundary
+PASS  86  invalid spring-forward time rejected
+PASS  87  monthly and leap-day recurrence
+PASS  88  recurring task advances from Friday to Monday and ordinary task completes
+PASS  89  iCalendar invitation serialization, UTC conversion and basic recurrence
+PASS  90  iCalendar meeting response
+PASS  91  contact group expands to individual email addresses
+PASS  92  contact CSV keeps lists, rejects malformed addresses and deduplicates
+PASS  93  Arabic CSV quoting, multiline notes and spreadsheet formula protection
+PASS  94  Google contact CSV headings
+PASS  95  Outlook CSV import keeps existing contact
+PASS  96  Microsoft primary calendar pull via in-memory handler
+PASS  97  Microsoft calendar event and invitation request
+PASS  98  Microsoft calendar response routing
+PASS  99  Microsoft title-only calendar PATCH preserves guests and full meeting content
+PASS 100  Microsoft cancellation unavailable to an attendee
+PASS 101  Microsoft stale calendar edits are rejected, local event retained
+PASS 102  Microsoft owner cancellation uses current version before removal
+PASS 103  Microsoft automatic reply settings request
+PASS 104  Google primary calendar pull via in-memory handler
+PASS 105  Google calendar event and invitation request
+PASS 106  Google calendar response routing
+PASS 107  Google title-only calendar PATCH preserves guests and full meeting content
+PASS 108  Google cancellation unavailable to an attendee
+PASS 109  Google stale calendar edits are rejected, local event retained
+PASS 110  Google owner cancellation uses current version before removal
+PASS 111  Google automatic reply settings request
+BENCH insert 100000 small MIME: 10318 ms, file 86712320 bytes
+BENCH encrypted reopen: 26 ms
+BENCH inbox page 150 ms, first: 1, median: 0, max: 1
+BENCH inbox with threads ms, first: 2, median: 0, max: 2
+BENCH focused with threads ms, first: 1, median: 0, max: 1
+BENCH individual account with threads ms, first: 0, median: 0, max: 0
+BENCH deep page ms, first: 6, median: 2, max: 6
+BENCH FTS English + Arabic ms, first: 7, median: 4, max: 7
+BENCH unified unread counts ms, first: 12, median: 4, max: 12
+BENCH sender suggestions ms, first: 0, median: 0, max: 0
+BENCH test process peak working set 272142336 bytes
+PASS 112  100,000-message encrypted cache and index integrity
+PASS 113  fresh profile contains no mail or accounts
+PASS 114  paged virtualized message list
+PASS 115  load more appends a distinct second page
+PASS 116  Other tab shows only classified mail
+PASS 117  Focused tab excludes Other
+PASS 118  folder list retains scroll position during a refresh
+PASS 119  toggle read through ribbon
+PASS 120  flag through ribbon
+PASS 121  unpin through ribbon
+PASS 122  ribbon archive applies to a bulk selection
+PASS 123  collapse folders
+PASS 124  restore folders
+PASS 125  layout Bottom with Compact density
+PASS 126  layout Off with Roomy density
+PASS 127  layout Right with Cozy density
+PASS 128  unified inbox includes the account
+PASS 129  ribbon tabs, collapse and restore
+PASS 130  UI selection and archive command
+PASS 131  UI search routes across folders
+PASS 132  RTL and dark mode applied
+PASS 133  composer creates formatted protected draft with table, regular and inline files
+PASS 134  editor reopens formatted draft with recipients and inline CID
+PASS 135  composer queues offline without submitting
+PASS 136  Undo restores the offline draft
+PASS 137  native document has no auto-navigation URI or remote image object
+PASS 138  plaintext HTTPS uses the same confirmation path
+PASS 139  offline Arabic setup and third-party notices embedded
+PASS 140  Day WPF calendar renders events
+PASS 141  WorkWeek WPF calendar renders events
+PASS 142  Week WPF calendar renders events
+PASS 143  Month WPF calendar renders events
+PASS 144  event form writes to encrypted calendar
+PASS 145  contact form and local storage
+PASS 146  task creation with My Day
+PASS 147  signed update manifest rejects changed version or digest
+PASS 148  untrusted signer rejected, automatic update default off
+PASS 149  settings view accounts
+PASS 150  settings view vacation
+PASS 151  settings view signatures
+PASS 152  settings view appearance
+PASS 153  settings view notifications
+PASS 154  settings view language
+PASS 155  settings view keys
+PASS 156  settings view storage
+PASS 157  settings view startup
+PASS 158  settings view layout
+PASS 159  settings view compose
+PASS 160  settings view templates
+PASS 161  settings view rules
+PASS 162  settings view categories
+PASS 163  settings view junk
+PASS 164  settings view calendar
+PASS 165  settings view contacts
+PASS 166  settings view privacy
+PASS 167  rule form with folder action
+PASS 168  save switches theme and language together
+PASS 169  narrow RTL with My Day automatically collapses folders and stacks panes
+PASS 170  offline WPF session made no managed DNS or socket connection attempts
+170 checks passed.

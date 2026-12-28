@@ -1,0 +1,83 @@
+MailKit.txt
+    https://github.com/jstedfast/MailKit/blob/5.2.0/LICENSE
+    Git blob b316677fc68c44c180e710ac2194e2519289ea80
+
+MimeKit.Core.txt
+    https://github.com/jstedfast/MimeKit/blob/5.2.0/LICENSE
+    Git blob d4838d248118f1395b01d74a0254eba394e51f38
+
+MPL-2.0.txt
+    https://github.com/openmcdf/openmcdf/blob/687fae7286167035a2a1f2c7ab39720679a187a5/License.txt
+    Git blob fa0086a952236971ab37901954d596efae9f4af6
+
+Ical.Net.txt
+    https://github.com/ical-org/ical.net/blob/main/license.md
+    Git blob c0eb585d55d2ad1db3058cf42690abb1101b2e11
+
+AngleSharp.txt
+    https://github.com/AngleSharp/AngleSharp/blob/859741b1072d64ec096981602ce94bcbc45f2be2/LICENSE
+    Git blob 146afd5148203fdcda423b2ede63445f8bd59c47
+
+NodaTime-Notice.txt
+    https://github.com/nodatime/nodatime/blob/e56daa2599a4d1917065c015bda923e7a352a236/NOTICE.txt
+    Git blob 81ef2010ac99630b6312584992de9fe08a1e6666
+
+MS-PL.txt
+    https://github.com/spdx/license-list-data/blob/main/text/MS-PL.txt
+    Git blob c61790bc8d8d5dedf3752490fd035e337bae8874
+
+SQLite3MC/LICENSE
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/LICENSE
+    Git blob 2fff29de4dd1ec12dfdbfa36651cc9c42639579c
+
+SQLite3MC-NuGet.txt
+    https://github.com/utelle/SQLite3MultipleCiphers-NuGet/blob/02877d394687650eb7b917a9aba6d7f26702a603/LICENSE
+    Git blob 94d3342e89d02360aad42e81ec6a599ecb9cb657
+
+SQLite3MC/THIRD_PARTY_NOTICES.md
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/THIRD_PARTY_NOTICES.md
+    Git blob 7c5b95fbbd8f709078484bdf631286ab55614d4e
+
+WindowsForms-ThirdParty.txt
+    https://github.com/dotnet/winforms/blob/v10.0.16/THIRD-PARTY-NOTICES.TXT
+    Git blob d8d1743824a0ab5bdc7d45623ebee5e71cf59da1
+
+WPF-ThirdParty.txt
+    https://github.com/dotnet/wpf/blob/v10.0.16/THIRD-PARTY-NOTICES.TXT
+    Git blob c2ce2452c1dd7ff03eb862e1d8cd8f6117cee05b
+
+SQLite3MC/licenses/MIT-libaegis.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/MIT-libaegis.txt
+    Git blob a62d3bb71d3e17fd156b3c2db4242678f5c2b46c
+
+SQLite3MC/licenses/ISC-libsodium.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/ISC-libsodium.txt
+    Git blob 69e4393b5dce1dd276cc384c226a4e47e4ac5a47
+
+SQLite3MC/licenses/CC0-1.0.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/CC0-1.0.txt
+    Git blob 3bbbc1ee92562e6a2eebfc6a366f4309d06c7d54
+
+SQLite3MC/licenses/Apache-2.0.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/Apache-2.0.txt
+    Git blob d645695673349e3947e8e5ae42332d0ac3164cd7
+
+SQLite3MC/licenses/MIT-bearssl.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/MIT-bearssl.txt
+    Git blob 0ec968c43fbbcb5a8ccd1b1571b481d6c7371430
+
+SQLite3MC/licenses/BSD-2-Clause-botan.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/BSD-2-Clause-botan.txt
+    Git blob dc6f30f0c55e1688cbb4ea128ca0eb1af196e405
+
+SQLite3MC/licenses/MIT-miniz.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/MIT-miniz.txt
+    Git blob acdd4aa3b7e1a1ef4e7630595060ecb33076caa1
+
+SQLite3MC/licenses/BSD-3-Clause-sha2.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/BSD-3-Clause-sha2.txt
+    Git blob 3f87b532bba4dc5ded292b8824a3b8807c0e2a37
+
+SQLite3MC/licenses/PD-md5-solar-designer.txt
+    https://github.com/utelle/SQLite3MultipleCiphers/blob/v2.8.0/licenses/PD-md5-solar-designer.txt
+    Git blob cd729fcb22d85c676605a07bfb07d26def257f5d

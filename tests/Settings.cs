@@ -1,0 +1,84 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Security.Cryptography;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Threading;
+using LockedIn;
+using Page = LockedIn.Page;
+namespace LockedIn.Tests;
+
+internal static partial class Program
+{
+    static T Named<T>(DependencyObject control, string title) where T : FrameworkElement =>
+        Controls<T>(control).First(x => AutomationProperties.GetName(x) == title);
+    static void Press(Button b)
+    {
+        b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent, b));
+        Pump();
+    }
+    static partial void FurtherWindows(MainWindow main)
+    {
+        using var rsa = RSA.Create(2048);
+        string digest = Convert.ToHexString(SHA256.HashData("fixture"u8));
+        var signature = rsa.SignData(Encoding.UTF8.GetBytes("LockedIn/win-x64\n1.2.3\n" + digest + "\n"), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        var info = new ReleaseInfo("1.2.3", digest, Convert.ToBase64String(signature));
+        Check(DesktopIntegration.Verify(info, rsa) && !DesktopIntegration.Verify(info with
+        {
+            Version = "2.0.0"
+        }, rsa) &&
+            !DesktopIntegration.Verify(info with
+            {
+                Sha256 = digest.ToLowerInvariant()
+            }, rsa), "signed update manifest rejects changed version or digest");
+        var untrusted = Path.Combine(Root, "untrusted");
+        Directory.CreateDirectory(untrusted);
+        File.WriteAllText(Path.Combine(untrusted, DesktopIntegration.ReleaseFile), System.Text.Json.JsonSerializer.Serialize(info));
+        Check(Throws<UserProblem>(() => DesktopIntegration.Inspect(untrusted)) && !main.prefs.CheckUpdates, "untrusted signer rejected, automatic update default off");
+        var dlg = Invisible(new MainWindow.SettingsDialog(main, main, "accounts"));
+        foreach (var title in dlg.Pages)
+        {
+            dlg.ShowSection(title);
+            Pump();
+            dlg.UpdateLayout();
+            Pump();
+            if (title is "accounts" or "appearance" or "layout" or "storage" or "rules" or "startup")
+                Capture((FrameworkElement)dlg.Content, "settings-" + title);
+            Check(Controls<TextBlock>(dlg).Count() > 10 && Controls<Button>(dlg).Any(b => AutomationProperties.GetName(b) == "Save"), "settings view " + title);
+        }
+        dlg.ShowSection("rules");
+        Pump();
+        var rule = Invisible(dlg.MakeRuleEditor(null));
+        Named<TextBox>(rule, "Rule name").Text = "Invoice";
+        Named<TextBox>(rule, "Subject contains").Text = "Invoice";
+        Named<ComboBox>(rule, "Move to").SelectedIndex = 1;
+        Await(rule.Commit());
+        Check(dlg.edit.Rules.Count == 1 && dlg.edit.Rules[0].Folder == Folders.Archive, "rule form with folder action");
+        dlg.ShowSection("appearance");
+        Pump();
+        Press(Named<Button>(dlg, "Dark"));
+        dlg.edit.Arabic = true;
+        Press(Named<Button>(dlg, "Save"));
+        Pump();
+        Check(main.vault.LoadPreferences().Arabic && Ui.Dark && main.FlowDirection == FlowDirection.RightToLeft, "save switches theme and language together");
+        var rtl = Invisible(new MainWindow.SettingsDialog(main, main, "appearance"));
+        Pump();
+        Capture((FrameworkElement)rtl.Content, "settings-rtl");
+        rtl.Close();
+        Pump();
+        main.Navigate(Page.Mail);
+        Await(main.CurrentQuery);
+        Capture((FrameworkElement)main.Content, "myday-rtl");
+        main.Width = 880;
+        main.Height = 620;
+        Pump();
+        Await(System.Threading.Tasks.Task.Delay(245));
+        Await(main.CurrentQuery);
+        Check(Controls<GridSplitter>(main).Count() == 1 && main.messages.ActualWidth > 420, "narrow RTL with My Day automatically collapses folders and stacks panes");
+        Capture((FrameworkElement)main.Content, "small");
+        Ui.ApplyTheme(new Preferences { Arabic = false, Theme = Theme.Light });
+    }
+}

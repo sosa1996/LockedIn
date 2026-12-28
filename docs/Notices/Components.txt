@@ -1,0 +1,52 @@
+LockedIn 1.0.0 for Windows x64
+Third-party software notices
+
+These notices apply to the named components. Packages and runtime files are used unmodified. The license documents and acknowledgments here are included in the executable and in the distribution folder. The public source locations below identify the corresponding upstream code. Opening a URL is optional.
+
+Mail and documents
+
+MailKit 5.2.0 · MIT · MailKit.txt
+https://github.com/jstedfast/MailKit/tree/5.2.0
+MimeKit.Core 5.2.0 · MIT · MimeKit.Core.txt
+https://github.com/jstedfast/MimeKit/tree/5.2.0
+AngleSharp 1.11.4 · MIT · AngleSharp.txt
+https://github.com/AngleSharp/AngleSharp/tree/859741b1072d64ec096981602ce94bcbc45f2be2
+Ical.Net 5.2.4 · MIT · Ical.Net.txt
+Copyright 2007-2026 ical-org
+https://github.com/ical-org/ical.net/tree/9efe46c5183a1a81b6630168564a03b3d2da8a3b
+NodaTime 3.2.2 · Apache License 2.0 · Apache-2.0.txt and NodaTime-Notice.txt
+https://github.com/nodatime/nodatime/tree/e56daa2599a4d1917065c015bda923e7a352a236
+OpenMcdf 3.4.0 · Mozilla Public License 2.0 · MPL-2.0.txt
+Copyright © 2010-2026, Federico Blaseotto, Jeremy Powell
+OpenMcdf is covered by the Mozilla Public License, version 2.0. The corresponding source for this unmodified library is available under the MPL at
+https://github.com/openmcdf/openmcdf/tree/687fae7286167035a2a1f2c7ab39720679a187a5
+XstReader.Api 1.0.3 · Microsoft Public License · MS-PL.txt
+Copyright (c) 2016, Dijji and 2021, iluvadev
+https://github.com/iluvadev/XstReader
+https://www.nuget.org/packages/XstReader.Api/1.0.3
+
+Encrypted data store
+
+Microsoft.Data.Sqlite.Core 10.0.16 · MIT · DotNet.txt
+© Microsoft Corporation. All rights reserved.
+https://github.com/dotnet/dotnet/tree/70751fcf866e05a69b085a8d9e233b5da81aef80
+SQLitePCLRaw.core 3.0.2 · Apache License 2.0 · Apache-2.0.txt
+Copyright 2014-2025 SourceGear, LLC
+https://github.com/ericsink/SQLitePCL.raw/tree/ca83fcd795385c6ac99b0f9680d000f27f35c1b4
+SQLite3MC.PCLRaw.bundle, SQLite3MC.PCLRaw.lib and SQLite3MC.PCLRaw.provider 2.8.0 · MIT · SQLite3MC-NuGet.txt
+Copyright (c) 2023-2026 Ulrich Telle, et al.
+https://github.com/utelle/SQLite3MultipleCiphers-NuGet/tree/02877d394687650eb7b917a9aba6d7f26702a603
+SQLite 3.54.1 · public domain · https://www.sqlite.org/copyright.html
+SQLite3 Multiple Ciphers 2.8.0 · MIT · SQLite3MC/LICENSE
+https://github.com/utelle/SQLite3MultipleCiphers/tree/v2.8.0
+See SQLite3MC/THIRD_PARTY_NOTICES.md and SQLite3MC/licenses for bundled components and the Apache License 2.0 text used by the two managed packages above.
+
+Windows .NET runtime
+
+Microsoft.NETCore.App.Runtime.win-x64 and Microsoft.WindowsDesktop.App.Runtime.win-x64 10.0.16 · MIT
+See DotNet.txt, DesktopRuntime.txt, DotNet-ThirdParty.txt, WindowsForms-ThirdParty.txt and WPF-ThirdParty.txt.
+https://github.com/dotnet/runtime
+https://github.com/dotnet/wpf
+https://github.com/dotnet/winforms
+
+The installer uses the Windows .NET Framework. Fonts, system sounds, dialog controls and Windows shell APIs are supplied by Windows. Their files are not distributed with LockedIn.
