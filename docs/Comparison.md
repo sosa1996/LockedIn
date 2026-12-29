@@ -1,6 +1,6 @@
 # LockedIn and New Outlook for Windows
 
-**1.1.0 preview · December 2026.** This table uses the [Microsoft feature comparison](https://support.microsoft.com/en-us/outlook/getstarted/feature-comparison-between-new-outlook-and-classic-outlook) and [Windows orientation](https://support.microsoft.com/en-us/outlook/getstarted/getting-started-with-the-new-outlook-for-windows) as references. The attachment contained no Outlook screenshots. The Windows controls, branding and icon were created independently. Visual similarity is an approximation. See [Tests](Tests.md) for the precise scope of each result.
+**1.5.1 preview · December 2026.** This table uses the [Microsoft feature comparison](https://support.microsoft.com/en-us/outlook/getstarted/feature-comparison-between-new-outlook-and-classic-outlook) and [Windows orientation](https://support.microsoft.com/en-us/outlook/getstarted/getting-started-with-the-new-outlook-for-windows) as references. The attachment contained no Outlook screenshots. The Windows controls, branding and icon were created independently. Visual similarity is an approximation. See [Tests](Tests.md) for the precise scope of each result.
 
 Version 1.1 preserves the C# WPF interface and profile format. It moves text normalization, message previews and IMAP inventory comparison to a [Rust library with a C# fallback](Rust.md).
 
@@ -25,8 +25,8 @@ All live provider behavior remains unverified. The [setup guide](Account-setup.t
 
 | Account | Implemented path | Conditions |
 |---|---|---|
-| Outlook.com, Hotmail, Live, Microsoft 365 and Exchange Online | Microsoft Graph delegated OAuth, folder discovery, incremental delta, MIME, send, shared mail | Desktop registration required. Delegated shared mail needs existing access and send rights. No on-premises Exchange, EWS, sovereign cloud discovery or shared calendars. |
-| Gmail and Google Workspace | Gmail OAuth, history sync, paged inventory, multiple labels, send and media upload | Desktop registration, Gmail API and consent required. One local primary folder plus secondary labels. Some special-label workflows differ from Gmail. |
+| Outlook.com, Hotmail, Live, Microsoft 365 and Exchange Online | Microsoft Graph delegated OAuth, folder discovery, incremental delta, MIME, send, shared mail | One publisher registration covers personal and organizational accounts. Administrators can restrict consent. Delegated shared mail needs existing access and send rights. No on-premises Exchange, EWS, sovereign cloud discovery or shared calendars. |
+| Gmail and Google Workspace | Gmail OAuth, history sync, paged inventory, multiple labels, send and media upload | Publisher registration, Gmail API and consent required for one-click sign-in. Owner-only Google Personal mode is available in advanced settings. Eligible personal Gmail accounts can use mail-only IMAP and SMTP with a Google app password. One local primary folder plus secondary labels on the API path. Some special-label workflows differ from Gmail. |
 | Yahoo and iCloud | IMAP and SMTP presets | Use an app password where required. No proprietary calendar or contact endpoint. |
 | Other IMAP and SMTP | Server settings, TLS or required STARTTLS, UIDs, flags, moves, append to Sent when possible | Folder conventions and server capabilities vary. A move without a new UID can retain a local copy until exact bytes match. Server-side auto-filing can produce duplicate sent copies. |
 | POP3 and SMTP | TLS retrieval using UIDL, SMTP submission | Leaves mail on server. Folders and flags stay local. No synchronization of remote deletions. |

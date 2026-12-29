@@ -298,6 +298,12 @@ public sealed partial class MainWindow
             s.Add(Txt(a.Address, 15, "Text", true), Note(label + " · " + L($"{pending} pending changes", $"تغييرات معلقة {pending}")));
             if (pending > 0)
                 s.Add(Outline(L("Review pending changes", "مراجعة التغييرات المعلقة"), () => ReviewChanges(s, a)).Space(0, 1, 0, 8));
+            if (a.OAuth && syncer.Sessions.NeedsSignIn(a.Id))
+                s.Add(Outline(L("Sign in again", "تسجيل الدخول مجددًا"), () =>
+                {
+                    s.Close();
+                    ShowConnection(this, ReconnectDialog(this, a));
+                }, SyncIcon).Space(0, 1, 0, 8));
             if (state != null)
             foreach (string issue in state.Problems)
                 s.Add(Txt(issue, 13, "Danger", false, true).Space(0, 0, 0, 6));

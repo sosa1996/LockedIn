@@ -136,6 +136,12 @@ internal static partial class Program
         Await(ar.CurrentReading);
         Capture((FrameworkElement)ar.Content, "arabic");
         Check(ar.FlowDirection == FlowDirection.RightToLeft && Ui.Dark, "RTL and dark mode applied");
+        var picker = Invisible(ar.CreateAccountDialog(ar, null));
+        Capture((FrameworkElement)picker.Content, "add-account-ar");
+        picker.Close();
+        var gmail = Invisible(ar.GmailSetup(ar, ""));
+        Capture((FrameworkElement)gmail.Content, "personal-gmail-ar");
+        gmail.Close();
         ar.Close();
         Pump();
         Ui.ApplyTheme(new Preferences { Arabic = false, Theme = Theme.Light });

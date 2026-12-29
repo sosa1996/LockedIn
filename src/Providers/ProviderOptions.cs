@@ -12,7 +12,10 @@ public static class ProviderOptions
         a.OutPort = 587;
         a.InStartTls = false;
         a.OutStartTls = true;
-        if (d is "outlook.com" or "hotmail.com" or "msn.com" or "live.com" or "outlook.sa" or "hotmail.co.uk" or "outlook.co.uk")
+        if (d is "outlook.com" or "hotmail.com" or "msn.com" or "live.com" or "outlook.sa" or "hotmail.co.uk" or "outlook.co.uk"
+            or "live.co.uk" or "live.ca" or "hotmail.ca" or "outlook.de" or "hotmail.de" or "live.de" or "outlook.fr" or "hotmail.fr" or "live.fr"
+            or "outlook.it" or "hotmail.it" or "live.it" or "outlook.es" or "hotmail.es" or "outlook.jp" or "hotmail.co.jp"
+            || d.EndsWith(".onmicrosoft.com", StringComparison.Ordinal))
         {
             a.Provider = Provider.Microsoft;
             a.InHost = "outlook.office365.com";
@@ -49,16 +52,23 @@ public static class ProviderOptions
         s.Length < 320 && MailboxAddress.TryParse(s, out var m) && s.Trim() == m.Address && m.Address.Contains('@') && !m.Address.EndsWith('@');
     public static bool HostValid(string host) => host.Length is > 0 and < 254 && !host.Any(x => char.IsWhiteSpace(x) || char.IsControl(x) || x is '/' or '\\' or '@' or '?' or '#') &&
         Uri.CheckHostName(host) != UriHostNameType.Unknown;
+    internal static void ValidateClient(Provider provider, string id)
+    {
+        if (provider == Provider.Microsoft && Guid.TryParseExact(id, "D", out var guid) && guid != Guid.Empty)
+            return;
+        if (provider == Provider.Google && id.Length < 300 && Regex.IsMatch(id, @"\A[a-zA-Z0-9_-]+\.apps\.googleusercontent\.com\z"))
+            return;
+        throw new UserProblem(provider == Provider.Google
+            ? L("Import the Desktop app JSON or enter a Google desktop client ID.", "استورد ملف JSON لتطبيق سطح المكتب أو أدخل معرّف عميل Google لسطح المكتب.")
+            : L("Enter the Microsoft application (client) ID.", "أدخل معرّف تطبيق Microsoft (العميل)."));
+    }
     public static void Validate(Account a, Credentials c, bool connect)
     {
         if (!AddressValid(a.Email) || a.Aliases.Any(x => !AddressValid(x)) || (a.Shared.Length > 0 && (!AddressValid(a.Shared) || a.Provider != Provider.Microsoft)))
             throw new UserProblem(L("Enter a valid email address for each identity.", "أدخل عنوان بريد إلكتروني صالحًا لكل هوية."));
         if (a.OAuth)
         {
-            if (a.Provider == Provider.Microsoft && !Guid.TryParseExact(a.ClientId, "D", out _))
-                throw new UserProblem(L("Enter the application (client) ID of your Microsoft desktop registration.", "أدخل معرّف التطبيق لعميل Microsoft لسطح المكتب."));
-            if (a.Provider == Provider.Google && (!a.ClientId.EndsWith(".apps.googleusercontent.com", StringComparison.Ordinal) || a.ClientId.Any(char.IsWhiteSpace)))
-                throw new UserProblem(L("Enter the Google Desktop OAuth client ID.", "أدخل معرّف عميل OAuth لسطح المكتب من Google."));
+            ValidateClient(a.Provider, a.ClientId);
             return;
         }
         if (!HostValid(a.InHost) || !HostValid(a.OutHost) || a.InPort is < 1 or > 65535 || a.OutPort is < 1 or > 65535)

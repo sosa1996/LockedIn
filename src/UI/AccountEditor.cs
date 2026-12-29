@@ -2,11 +2,11 @@ namespace LockedIn;
 
 public sealed partial class MainWindow
 {
-    internal Sheet CreateAccountDialog(Window owner, Account? existing)
+    internal Sheet AccountDetails(Window owner, Account? existing, string initialAddress = "")
     {
-        var a = existing == null ? new Account() : existing with
-        {
-        };
+        var a = existing == null ? new Account { Provider = Provider.Imap, Email = initialAddress } : existing with { };
+        if (existing == null && initialAddress != "")
+            ProviderOptions.Preset(a);
         var type = Choice([L("Microsoft · Outlook, Hotmail, Microsoft 365","Microsoft · ‏Outlook وHotmail وMicrosoft 365"),"Google · Gmail",
             L("IMAP and SMTP","IMAP وSMTP"),L("POP3 and SMTP","POP3 وSMTP")], (int)a.Provider);
         var address = Box(a.Email, ltr: true);
@@ -15,18 +15,14 @@ public sealed partial class MainWindow
         address.IsReadOnly = !adding;
         type.IsEnabled = adding;
         var sheet = new Sheet(owner, adding ? AddAccountText : L("Manage account", "إدارة الحساب"), 575, L("Connect", "اتصال"));
-        var id = Box(a.ClientId, ltr: true);
         var shared = Box(a.Shared, ltr: true);
         shared.IsReadOnly = !adding;
-        var secret = new PasswordBox { MinHeight = 34, FlowDirection = FlowDirection.LeftToRight };
         var aliases = Box(string.Join(", ", a.Aliases), ltr: true);
         var syncCal = Tick(L("Sync the primary calendar and allow event changes", "مزامنة التقويم الأساسي والسماح بتغييرات الأحداث"), a.SyncCalendar);
         var vacation = Tick(L("Allow managing automatic replies", "السماح بإدارة الردود التلقائية"), a.VacationPermission);
         var oauthHelp = Note("");
-        var tokenLabel = Txt("", 13, "Muted", false, true);
-        var secretField = Field(L("Desktop client secret, if issued", "سر عميل سطح المكتب إن وُجد"), secret);
         var sharedField = Field(L("Shared mailbox address (optional)", "عنوان صندوق البريد المشترك (اختياري)"), shared);
-        var oauth = V(oauthHelp, Field(L("Application (client) ID", "معرّف التطبيق (العميل)"), id), secretField, sharedField, syncCal, vacation, tokenLabel,
+        var oauth = V(oauthHelp, sharedField, syncCal, vacation,
             Btn(L("Account setup guide", "دليل إعداد الحساب"), () => AccountGuide(sheet), "\uE897", false, "AccentText"));
         var username = Box(a.User, ltr: true);
         var host = Box(a.InHost, ltr: true);
@@ -66,16 +62,11 @@ public sealed partial class MainWindow
             bool personal = shared.Text.Trim() == "";
             oauth.ShowIf(cloud);
             pass.ShowIf(!cloud);
-            secretField.ShowIf(isGoogle);
             sharedField.ShowIf(!isGoogle);
             syncCal.ShowIf(personal);
             vacation.ShowIf(personal);
-            oauthHelp.Text = isGoogle ? L("Use a Google Desktop OAuth client with the Gmail API enabled. Sign-in opens accounts.google.com in your browser. Never enter your Google password here.",
-                "استخدم عميل OAuth لسطح المكتب مع تفعيل واجهة Gmail. سيتم تسجيل الدخول عبر accounts.google.com. لا تدخل كلمة مرور Google هنا.") :
-                L("Use a Microsoft public desktop registration with http://localhost as its redirect URI. Sign-in opens login.microsoftonline.com. For a shared mailbox, enter your own address above.",
-                "استخدم تسجيل تطبيق Microsoft عام لسطح المكتب مع عنوان إعادة التوجيه http://localhost. يفتح تسجيل الدخول عبر login.microsoftonline.com. أدخل عنوانك الأساسي في الأعلى لصندوق مشترك.");
-            tokenLabel.Text = L("Mail read, change and send access is required. See the included account setup guide for registration steps.",
-                "يلزم الوصول لقراءة البريد وتعديله وإرساله. راجع دليل إعداد الحساب المرفق للتسجيل.");
+            oauthHelp.Text = isGoogle ? L("Sign in at accounts.google.com in your browser.", "سجّل الدخول عبر accounts.google.com في متصفحك.") :
+                L("Sign in through Microsoft. For a shared mailbox, enter your own address above.", "سجّل الدخول عبر Microsoft. لصندوق مشترك أدخل عنوانك الأساسي في الأعلى.");
             note.Text = (type.SelectedIndex == 3 ? L("POP downloads Inbox mail and leaves originals on the server. Folders and flags stay local. ", "يقوم POP بتنزيل الوارد وترك الأصل في الخادم. تبقى المجلدات والعلامات محلية. ") : "") +
                 L("Yahoo and iCloud normally require an app-specific password. Both servers will be checked before saving.",
                     "يتطلب Yahoo وiCloud عادةً كلمة مرور خاصة بالتطبيق. سيتم التحقق من الخادمين قبل الحفظ.");
@@ -124,15 +115,13 @@ public sealed partial class MainWindow
         sheet.Submit = async () =>
         {
             Detect();
-            if (prefs.Offline)
-                throw new UserProblem(L("Turn off Work offline to connect a provider.", "أوقف وضع العمل دون اتصال للاتصال بالمزوّد."));
+            CheckOnline();
             if (syncer.Busy(a.Id))
                 throw new UserProblem(L("This account is syncing. Try again when the sync finishes.", "الحساب قيد المزامنة. حاول مجددًا عند الانتهاء."));
             a.Provider = (Provider)type.SelectedIndex;
             a.Email = address.Text.Trim();
             a.Display = Clean(display.Text, 128);
             a.Enabled = true;
-            a.ClientId = a.OAuth ? id.Text.Trim() : "";
             a.Shared = a.Provider == Provider.Microsoft ? shared.Text.Trim() : "";
             a.SyncCalendar = a.OAuth && a.Shared == "" && syncCal.IsChecked == true;
             a.VacationPermission = a.OAuth && a.Shared == "" && vacation.IsChecked == true;
@@ -147,48 +136,53 @@ public sealed partial class MainWindow
             a.OutStartTls = outgoingTls.SelectedIndex == 1;
             if (accounts.Any(x => x.Id != a.Id && x.Address.Equals(a.Address, StringComparison.OrdinalIgnoreCase)))
                 throw new UserProblem(L("That mailbox is already connected.", "صندوق البريد متصل بالفعل."));
-            var credentials = a.OAuth ? new Credentials(ClientSecret: a.Provider == Provider.Google ? secret.Password : "") : new Credentials(password.Password, OutPassword: smtpPassword.Password);
-            ProviderOptions.Validate(a, credentials, true);
-            status.Text = a.OAuth ? L("Complete sign-in in your browser…", "أكمل تسجيل الدخول في المتصفح…") : L("Checking servers…", "جارٍ التحقق من الخادمين…");
             try
             {
                 if (a.OAuth)
                 {
-                    var verified = await OAuth.SignIn(a, credentials, sheet.Cancelled.Token);
-                    credentials = verified.Secrets;
+                    if (!ProviderOptions.AddressValid(a.Email))
+                        throw new UserProblem(L("Enter your primary email address.", "أدخل عنوان بريدك الإلكتروني الأساسي."));
+                    var client = DesktopClient.Require(vault, a.Provider, existing);
+                    status.Text = L("Complete sign-in in your browser…", "أكمل تسجيل الدخول في المتصفح…");
+                    await ConnectInBrowser(sheet, a, client);
                 }
                 else
                 {
+                    var credentials = new Credentials(password.Password, OutPassword: smtpPassword.Password);
+                    ProviderOptions.Validate(a, credentials, true);
+                    status.Text = L("Checking servers…", "جارٍ التحقق من الخادمين…");
                     await using var client = new ProtocolMail(new SyncBatch(vault, a, prefs.Copy()), credentials);
                     await client.Verify(sheet.Cancelled.Token);
+                    SaveConnection(sheet, a, credentials);
                 }
-                sheet.Cancelled.Token.ThrowIfCancellationRequested();
-                vault.SaveAccount(a, credentials);
-                syncer.Sessions.Forget(a.Id);
-                accounts = vault.Accounts();
-                if (prefs.DefaultAccount == "")
-                    prefs.DefaultAccount = a.Id;
-                vault.Save(prefs);
                 return true;
             }
-            finally { status.Text = ""; password.Clear(); smtpPassword.Clear(); secret.Clear(); }
+            finally { status.Text = ""; password.Clear(); smtpPassword.Clear(); }
         };
-        sheet.Closed += (_, _) => { password.Clear(); smtpPassword.Clear(); secret.Clear(); };
+        sheet.Closed += (_, _) => { password.Clear(); smtpPassword.Clear(); };
         sheet.Tag = a;
         return sheet;
     }
     partial void AccountEditor(Account? existing)
     {
         var owner = Application.Current.Windows.OfType<Window>().LastOrDefault(w => w.IsActive) ?? this;
-        var sheet = CreateAccountDialog(owner, existing);
+        ShowConnection(owner, CreateAccountDialog(owner, existing));
+    }
+    internal bool ShowConnection(Window owner, Sheet sheet)
+    {
         if (sheet.ShowDialog() == true)
         {
-            account = ((Account)sheet.Tag).Id;
-            folder = Folders.Inbox;
-            term = "";
-            other = false;
-            RefreshShell();
-            SyncNow();
+            var connected = (Account)sheet.Tag;
+            OpenFolder(connected.Id, Folders.Inbox);
+            if (!TestMode)
+                owner.Activate();
+            Toast(L("Connected ", "تم ربط ") + connected.Address);
+            if (running)
+                nextFull = 0;
+            else
+                SyncNow();
+            return true;
         }
+        return false;
     }
 }

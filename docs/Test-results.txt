@@ -1,4 +1,4 @@
-LockedIn 1.1.0 pre-package verification on Windows 10 x64
+LockedIn 1.5.1 pre-package verification on Windows 10 x64
 LockedIn.Tests.exe --ui --load
 All addresses, content and profiles created by the harness are test-only.
 The optional archive is the public Apache Tika fixture described in Tests.md.
@@ -59,139 +59,225 @@ PASS  51  Apache Tika PST fixture imports locally without altering source
 PASS  52  Microsoft address detection and least-privilege defaults
 PASS  53  iCloud provider configuration
 PASS  54  Yahoo implicit TLS preset
-PASS  55  Graph tokens never attach to cleartext or other hosts
-PASS  56  OAuth callback state and exact loopback authority
-PASS  57  duplicate codes or hosts, body-only host and truncated callback rejected
-PASS  58  Google token renewal and rotation against in-memory HTTP handler
-PASS  59  Gmail label discovery, MIME decoding, Other and initial cursor
-PASS  60  Gmail history updates flags without duplicating messages
-PASS  61  Gmail move preserves an unrelated label
-PASS  62  Gmail submission encoding and accepted send recorded once
-PASS  63  Graph well-known folders and raw MIME
-PASS  64  Graph delta continuation and idempotent state refresh
-PASS  65  Graph move maps the returned identifier
-PASS  66  Graph MIME submission and acceptance
-PASS  67  uncertain POST is never retried automatically
-PASS  68  default transport refuses the untrusted loopback certificate before login
-PASS  69  POP3 over TLS, UIDL deduplication, leave mail on server
-PASS  70  SMTP STARTTLS precedes login and DSN covers both recipients
-PASS  71  SMTP envelope includes Bcc while the transmitted MIME omits Bcc
-PASS  72  invalid IMAP MIME is reported once without downloading it on every poll
-PASS  73  IMAP TLS fetch, flags and incremental recheck with UIDPLUS True
-PASS  74  IMAP STORE and MOVE preserve local identity with UIDPLUS True
-PASS  75  IMAP TLS fetch, flags and incremental recheck with UIDPLUS False
-PASS  76  IMAP STORE and MOVE preserve local identity with UIDPLUS False
-PASS  77  Graph mixed attachments, exact content ranges and no Graph token on the upload host
-PASS  78  untrusted upload URLs rejected before network access
-PASS  79  unexpected upload offset stops transfer
-PASS  80  Gmail media upload streams MIME without a second layer of base64
-PASS  81  multiple Gmail labels share one body, counts and folder search
-PASS  82  offline moves preserve their original Gmail label
-PASS  83  moving from a secondary label removes only that label
-PASS  84  expired Gmail history refreshes labels and retains mail during pagination
-PASS  85  completed Gmail inventory reconciles stale remote copies
-PASS  86  Graph incomplete page stored with continuation
-PASS  87  new Graph inbox mail arrives while older pages are still loading
-PASS  88  Graph expired delta keeps previous snapshot visible
-PASS  89  Graph refreshed snapshot keeps pending offline changes
-PASS  90  provider rejections hold dependent folders and messages without blocking unrelated changes
-PASS  91  stale review cannot discard newer edits
-PASS  92  stop retrying retains cached messages and schedules fresh inventory
-PASS  93  daily recurrence keeps wall time at daylight saving boundary
-PASS  94  invalid spring-forward time rejected
-PASS  95  monthly and leap-day recurrence
-PASS  96  recurring task advances from Friday to Monday and ordinary task completes
-PASS  97  iCalendar invitation serialization, UTC conversion and basic recurrence
-PASS  98  iCalendar meeting response
-PASS  99  contact group expands to individual email addresses
-PASS 100  contact CSV keeps lists, rejects malformed addresses and deduplicates
-PASS 101  Arabic CSV quoting, multiline notes and spreadsheet formula protection
-PASS 102  Google contact CSV headings
-PASS 103  Outlook CSV import keeps existing contact
-PASS 104  Microsoft primary calendar pull via in-memory handler
-PASS 105  Microsoft calendar event and invitation request
-PASS 106  Microsoft calendar response routing
-PASS 107  Microsoft title-only calendar PATCH preserves guests and full meeting content
-PASS 108  Microsoft cancellation unavailable to an attendee
-PASS 109  Microsoft stale calendar edits are rejected, local event retained
-PASS 110  Microsoft owner cancellation uses current version before removal
-PASS 111  Microsoft automatic reply settings request
-PASS 112  Google primary calendar pull via in-memory handler
-PASS 113  Google calendar event and invitation request
-PASS 114  Google calendar response routing
-PASS 115  Google title-only calendar PATCH preserves guests and full meeting content
-PASS 116  Google cancellation unavailable to an attendee
-PASS 117  Google stale calendar edits are rejected, local event retained
-PASS 118  Google owner cancellation uses current version before removal
-PASS 119  Google automatic reply settings request
-BENCH insert 100000 small MIME: 10616 ms, file 86712320 bytes
-BENCH encrypted reopen: 26 ms
+PASS  55  ambiguous or malformed callbacks rejected, decline code kept without provider detail
+PASS  56  credentials, registration and callback redact values when formatted
+PASS  57  renewal without rotation preserves the prior token and recognizes fully qualified Graph scopes
+PASS  58  a new connection requires its own refresh token
+PASS  59  Google scopes are case sensitive, untrusted Graph prefixes and explicit empty grants rejected
+PASS  60  Microsoft requests only the delegated scopes for the mailbox features chosen
+PASS  61  Microsoft renewal checks calendar and automatic replies independently
+PASS  62  calendar, vacation and shared mailbox grants match only selected features
+PASS  63  expired codes and revoked grants give different safe recovery instructions
+PASS  64  a canceled login cannot open a browser
+PASS  65  revoked access pauses background retries only for the affected mailbox
+PASS  66  verified reauthorization clears backoff and immediately reuses the new session
+PASS  67  concurrent session requests share one rotation and persist it
+PASS  68  a 401 invalidates the affected bearer without automatically replaying a write
+PASS  69  a late 401 for an old bearer leaves its replacement usable
+PASS  70  a slow provider cannot block a different mailbox from renewing
+PASS  71  signing in during a renewal discards the stale response and prevents waiting callers from replacing the new session
+PASS  72  Graph tokens never attach to cleartext or other hosts
+PASS  73  OAuth callback state and exact loopback authority
+PASS  74  duplicate codes or hosts, body-only host and truncated callback rejected
+PASS  75  Google token renewal and rotation against in-memory HTTP handler
+PASS  76  a Google credential cannot enter a Microsoft token request
+PASS  77  Gmail label discovery, MIME decoding, Other and initial cursor
+PASS  78  Gmail history updates flags without duplicating messages
+PASS  79  Gmail move preserves an unrelated label
+PASS  80  Gmail submission encoding and accepted send recorded once
+PASS  81  personal or organizational Microsoft sign-in saves the verified Graph user ID
+PASS  82  reconnect cannot attach a reassigned address to a different Microsoft identity
+PASS  83  Microsoft SMTP alias opens the primary mailbox without granting extra send-as addresses
+PASS  84  Microsoft work sign-in name opens the primary mailbox without granting extra send-as addresses
+PASS  85  non-mail proxy addresses never match sign-in and provider-first requests omit aliases
+PASS  86  Graph well-known folders and raw MIME
+PASS  87  Graph delta continuation and idempotent state refresh
+PASS  88  Graph move maps the returned identifier
+PASS  89  Graph MIME submission and acceptance
+PASS  90  uncertain POST is never retried automatically
+PASS  91  default transport refuses the untrusted loopback certificate before login
+PASS  92  POP3 over TLS, UIDL deduplication, leave mail on server
+PASS  93  SMTP STARTTLS precedes login and DSN covers both recipients
+PASS  94  SMTP envelope includes Bcc while the transmitted MIME omits Bcc
+PASS  95  Gmail app password normalization and fixed TLS host pair
+PASS  96  Gmail-style connection checks both local TLS services before saving, without message transfers
+PASS  97  invalid IMAP MIME is reported once without downloading it on every poll
+PASS  98  IMAP TLS fetch, flags and incremental recheck with UIDPLUS True
+PASS  99  IMAP STORE and MOVE preserve local identity with UIDPLUS True
+PASS 100  IMAP TLS fetch, flags and incremental recheck with UIDPLUS False
+PASS 101  IMAP STORE and MOVE preserve local identity with UIDPLUS False
+PASS 102  Graph mixed attachments, exact content ranges and no Graph token on the upload host
+PASS 103  untrusted upload URLs rejected before network access
+PASS 104  unexpected upload offset stops transfer
+PASS 105  Gmail media upload streams MIME without a second layer of base64
+PASS 106  multiple Gmail labels share one body, counts and folder search
+PASS 107  offline moves preserve their original Gmail label
+PASS 108  moving from a secondary label removes only that label
+PASS 109  expired Gmail history refreshes labels and retains mail during pagination
+PASS 110  completed Gmail inventory reconciles stale remote copies
+PASS 111  Graph incomplete page stored with continuation
+PASS 112  new Graph inbox mail arrives while older pages are still loading
+PASS 113  Graph expired delta keeps previous snapshot visible
+PASS 114  Graph refreshed snapshot keeps pending offline changes
+PASS 115  provider rejections hold dependent folders and messages without blocking unrelated changes
+PASS 116  stale review cannot discard newer edits
+PASS 117  stop retrying retains cached messages and schedules fresh inventory
+PASS 118  daily recurrence keeps wall time at daylight saving boundary
+PASS 119  invalid spring-forward time rejected
+PASS 120  monthly and leap-day recurrence
+PASS 121  recurring task advances from Friday to Monday and ordinary task completes
+PASS 122  iCalendar invitation serialization, UTC conversion and basic recurrence
+PASS 123  iCalendar meeting response
+PASS 124  contact group expands to individual email addresses
+PASS 125  contact CSV keeps lists, rejects malformed addresses and deduplicates
+PASS 126  Arabic CSV quoting, multiline notes and spreadsheet formula protection
+PASS 127  Google contact CSV headings
+PASS 128  Outlook CSV import keeps existing contact
+PASS 129  Microsoft primary calendar pull via in-memory handler
+PASS 130  Microsoft calendar event and invitation request
+PASS 131  Microsoft calendar response routing
+PASS 132  Microsoft title-only calendar PATCH preserves guests and full meeting content
+PASS 133  Microsoft cancellation unavailable to an attendee
+PASS 134  Microsoft stale calendar edits are rejected, local event retained
+PASS 135  Microsoft owner cancellation uses current version before removal
+PASS 136  Microsoft automatic reply settings request
+PASS 137  Google primary calendar pull via in-memory handler
+PASS 138  Google calendar event and invitation request
+PASS 139  Google calendar response routing
+PASS 140  Google title-only calendar PATCH preserves guests and full meeting content
+PASS 141  Google cancellation unavailable to an attendee
+PASS 142  Google stale calendar edits are rejected, local event retained
+PASS 143  Google owner cancellation uses current version before removal
+PASS 144  Google automatic reply settings request
+BENCH insert 100000 small MIME: 11615 ms, file 86712320 bytes
+BENCH encrypted reopen: 24 ms
 BENCH inbox page 150 ms, first: 0, median: 0, max: 0
 BENCH inbox with threads ms, first: 2, median: 0, max: 2
 BENCH focused with threads ms, first: 1, median: 0, max: 1
 BENCH individual account with threads ms, first: 1, median: 0, max: 1
 BENCH deep page ms, first: 7, median: 2, max: 7
-BENCH FTS English + Arabic ms, first: 7, median: 4, max: 7
-BENCH unified unread counts ms, first: 13, median: 4, max: 13
+BENCH FTS English + Arabic ms, first: 6, median: 4, max: 6
+BENCH unified unread counts ms, first: 12, median: 4, max: 12
 BENCH sender suggestions ms, first: 0, median: 0, max: 0
-BENCH test process peak working set 299913216 bytes
-PASS 120  100,000-message encrypted cache and index integrity
-PASS 121  fresh profile contains no mail or accounts
-PASS 122  paged virtualized message list
-PASS 123  load more appends a distinct second page
-PASS 124  Other tab shows only classified mail
-PASS 125  Focused tab excludes Other
-PASS 126  folder list retains scroll position during a refresh
-PASS 127  toggle read through ribbon
-PASS 128  flag through ribbon
-PASS 129  unpin through ribbon
-PASS 130  ribbon archive applies to a bulk selection
-PASS 131  collapse folders
-PASS 132  restore folders
-PASS 133  layout Bottom with Compact density
-PASS 134  layout Off with Roomy density
-PASS 135  layout Right with Cozy density
-PASS 136  unified inbox includes the account
-PASS 137  ribbon tabs, collapse and restore
-PASS 138  UI selection and archive command
-PASS 139  UI search routes across folders
-PASS 140  RTL and dark mode applied
-PASS 141  composer creates formatted protected draft with table, regular and inline files
-PASS 142  editor reopens formatted draft with recipients and inline CID
-PASS 143  composer queues offline without submitting
-PASS 144  Undo restores the offline draft
-PASS 145  native document has no auto-navigation URI or remote image object
-PASS 146  plaintext HTTPS uses the same confirmation path
-PASS 147  offline Arabic setup and third-party notices embedded
-PASS 148  Day WPF calendar renders events
-PASS 149  WorkWeek WPF calendar renders events
-PASS 150  Week WPF calendar renders events
-PASS 151  Month WPF calendar renders events
-PASS 152  event form writes to encrypted calendar
-PASS 153  contact form and local storage
-PASS 154  task creation with My Day
-PASS 155  signed update manifest rejects changed version or digest
-PASS 156  untrusted signer rejected, automatic update default off
-PASS 157  settings view accounts
-PASS 158  settings view vacation
-PASS 159  settings view signatures
-PASS 160  settings view appearance
-PASS 161  settings view notifications
-PASS 162  settings view language
-PASS 163  settings view keys
-PASS 164  settings view storage
-PASS 165  settings view startup
-PASS 166  settings view layout
-PASS 167  settings view compose
-PASS 168  settings view templates
-PASS 169  settings view rules
-PASS 170  settings view categories
-PASS 171  settings view junk
-PASS 172  settings view calendar
-PASS 173  settings view contacts
-PASS 174  settings view privacy
-PASS 175  rule form with folder action
-PASS 176  save switches theme and language together
-PASS 177  narrow RTL with My Day automatically collapses folders and stacks panes
-PASS 178  offline WPF session made no managed DNS or socket connection attempts
-178 checks passed.
+BENCH test process peak working set 297562112 bytes
+PASS 145  100,000-message encrypted cache and index integrity
+PASS 146  fresh profile contains no mail or accounts
+PASS 147  paged virtualized message list
+PASS 148  load more appends a distinct second page
+PASS 149  Other tab shows only classified mail
+PASS 150  Focused tab excludes Other
+PASS 151  folder list retains scroll position during a refresh
+PASS 152  toggle read through ribbon
+PASS 153  flag through ribbon
+PASS 154  unpin through ribbon
+PASS 155  ribbon archive applies to a bulk selection
+PASS 156  collapse folders
+PASS 157  restore folders
+PASS 158  layout Bottom with Compact density
+PASS 159  layout Off with Roomy density
+PASS 160  layout Right with Cozy density
+PASS 161  unified inbox includes the account
+PASS 162  ribbon tabs, collapse and restore
+PASS 163  UI selection and archive command
+PASS 164  UI search routes across folders
+PASS 165  RTL and dark mode applied
+PASS 166  composer creates formatted protected draft with table, regular and inline files
+PASS 167  editor reopens formatted draft with recipients and inline CID
+PASS 168  composer queues offline without submitting
+PASS 169  Undo restores the offline draft
+PASS 170  native document has no auto-navigation URI or remote image object
+PASS 171  plaintext HTTPS uses the same confirmation path
+PASS 172  offline Arabic setup and third-party notices embedded
+PASS 173  Day WPF calendar renders events
+PASS 174  WorkWeek WPF calendar renders events
+PASS 175  Week WPF calendar renders events
+PASS 176  Month WPF calendar renders events
+PASS 177  event form writes to encrypted calendar
+PASS 178  contact form and local storage
+PASS 179  task creation with My Day
+PASS 180  signed update manifest rejects changed version or digest
+PASS 181  untrusted signer rejected, automatic update default off
+PASS 182  settings view accounts
+PASS 183  settings view vacation
+PASS 184  settings view signatures
+PASS 185  settings view appearance
+PASS 186  settings view notifications
+PASS 187  settings view language
+PASS 188  settings view keys
+PASS 189  settings view storage
+PASS 190  settings view startup
+PASS 191  settings view layout
+PASS 192  settings view compose
+PASS 193  settings view templates
+PASS 194  settings view rules
+PASS 195  settings view categories
+PASS 196  settings view junk
+PASS 197  settings view calendar
+PASS 198  settings view contacts
+PASS 199  settings view privacy
+PASS 200  rule form with folder action
+PASS 201  save switches theme and language together
+PASS 202  narrow RTL with My Day automatically collapses folders and stacks panes
+PASS 203  offline WPF session made no managed DNS or socket connection attempts
+PASS 204  fresh Microsoft distribution offers a single working provider and no publisher input
+PASS 205  an unavailable Gmail address is never handed to Microsoft
+PASS 206  unregistered account routing does not send an address to an external service
+PASS 207  owner setup links to Google, rejects unrelated input and clears the masked field
+PASS 208  closing owner setup clears an unsubmitted credential
+PASS 209  cancel, refused consent and rejected Google client leave no account, setup credential or leaked error
+PASS 210  Google owner sign-in verifies the identity over a real loopback callback and opens its Inbox
+PASS 211  only the mailbox can resolve its Windows-protected credential and no setup copy exists
+PASS 212  a failed Google connection update keeps the original identity and credential
+PASS 213  reopened Gmail uses the protected credential only at Google's HTTPS token endpoint during renewal
+PASS 214  disconnect removes the Google credential and refresh token with no profile-wide fallback
+PASS 215  Google Personal first-time OAuth denial saves neither client nor mailbox
+PASS 216  Google Personal first connection saves the selected grant and verified mailbox in one transaction
+PASS 217  Personal mode credentials are available only for the verified Google mailbox
+PASS 218  a separate Google registration can coexist without changing the Personal mode mailbox
+PASS 219  Google Personal a mismatched reauthorization leaves the original grant intact
+PASS 220  Google Personal sign in again updates the same mailbox and opens Inbox
+PASS 221  Google first-time OAuth denial saves neither client nor mailbox
+PASS 222  Google first connection saves the selected grant and verified mailbox in one transaction
+PASS 223  Google a mismatched reauthorization leaves the original grant intact
+PASS 224  Google sign in again updates the same mailbox and opens Inbox
+PASS 225  web registrations cannot be imported as Google desktop clients
+PASS 226  Microsoft clean profile resolves only the publisher's public registration
+PASS 227  Google clean profile resolves only the publisher's public registration
+PASS 228  clean installations resolve publisher IDs and saved local registrations survive a profile restart
+PASS 229  Google sign-in uses a bundled ID directly when present, without saving a local override
+PASS 230  Microsoft sign-in uses a bundled ID directly when present, without saving a local override
+PASS 231  Google App Passwords opens at the official URL without an address or credentials
+PASS 232  incomplete Gmail app passwords are cleared before any connection
+PASS 233  Gmail setup rejects unrelated provider addresses before any connection
+PASS 234  invalid address stays in the form without password or registration prompts
+PASS 235  iCloud address and TLS mail hosts are carried into manual setup
+PASS 236  Microsoft provider button, browser callback and inbox result (offline)
+PASS 237  Microsoft callback completed while a speculative connection was idle and closed that socket
+PASS 238  Microsoft provider button, browser callback and inbox result (ok)
+PASS 239  Microsoft button completes sign-in on a clean installation without a local registration or app secret
+PASS 240  Microsoft email and Continue with calendar, browser callback and inbox result (no-calendar)
+PASS 241  Microsoft email and Continue with calendar, browser callback and inbox result (ok)
+PASS 242  calendar consent is opt-in per mailbox, persisted only after the grant and Inbox check
+PASS 243  pending sign-in has a visible cancel action and hides the email form
+PASS 244  Google callback completed while a speculative connection was idle and closed that socket
+PASS 245  Google provider button, browser callback and inbox result (ok)
+PASS 246  Google provider button, browser callback and inbox result (duplicate)
+PASS 247  Microsoft provider button, browser callback and inbox result (deny)
+PASS 248  Google provider button, browser callback and inbox result (missing)
+PASS 249  Microsoft provider button, browser callback and inbox result (no-inbox)
+PASS 250  Microsoft provider button, browser callback and inbox result (missing-id)
+PASS 251  Microsoft provider button, browser callback and inbox result (blocked)
+PASS 252  Microsoft provider button, browser callback and inbox result (unlicensed)
+PASS 253  Google provider button, browser callback and inbox result (partial)
+PASS 254  Microsoft provider button, browser callback and inbox result (partial)
+PASS 255  Microsoft provider button, browser callback and inbox result (client)
+PASS 256  Microsoft provider button, browser callback and inbox result (cancel)
+PASS 257  Google email and Continue, browser callback and inbox result (ok)
+PASS 258  Microsoft email and Continue, browser callback and inbox result (ok)
+PASS 259  custom domains require a provider choice before any browser or network activity
+PASS 260  Microsoft email and Continue, browser callback and inbox result (ok)
+PASS 261  Google email and Continue, browser callback and inbox result (wrong)
+PASS 262  Microsoft email and Continue, browser callback and inbox result (wrong)
+PASS 263  only verified mailboxes saved, duplicates preserve credentials and first account stays default
+PASS 264  reconnect cannot switch to a different identity
+264 checks passed.

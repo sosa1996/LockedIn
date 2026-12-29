@@ -10,9 +10,15 @@ public sealed class Synchronizer(Vault db)
     readonly ConcurrentDictionary<string, SemaphoreSlim> locks = new();
     readonly ConcurrentDictionary<string, long> nextAttempt = new();
     public Sessions Sessions { get; } = new(db);
+    internal Synchronizer(Vault db, HttpClient transport) : this(db) => Sessions = new(db, transport);
     public bool Running => locks.Values.Any(x => x.CurrentCount == 0);
     public bool Busy(string id) => locks.TryGetValue(id, out var s) && s.CurrentCount == 0;
-    public bool Eligible(string id) => !nextAttempt.TryGetValue(id, out long time) || time < Now;
+    public bool Eligible(string id) => !Sessions.NeedsSignIn(id) && (!nextAttempt.TryGetValue(id, out long time) || time < Now);
+    internal void Connected(OAuth.Verified result)
+    {
+        Sessions.Remember(result);
+        nextAttempt.TryRemove(result.Session.Account.Id, out _);
+    }
     public async Task<SyncResult?> Run(Account account, Preferences prefs, bool pull, bool manual, CancellationToken ct)
     {
         if (prefs.Offline || !account.Enabled || !manual && !Eligible(account.Id))
@@ -60,8 +66,6 @@ public sealed class Synchronizer(Vault db)
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
             catch (Exception ex) when (ex is not OutOfMemoryException)
             {
-                if (ex is ProviderFailure { Status: HttpStatusCode.Unauthorized })
-                    Sessions.Forget(account.Id);
                 nextAttempt[account.Id] = Now + (ex is ProviderFailure p ? Math.Clamp(p.WaitSeconds, 60, 86400) : 60);
                 batch.Problem(ex);
             }

@@ -22,7 +22,7 @@ public sealed class Sheet : Window
     {
         get; private set;
     }
-    public Sheet(Window owner, string title, double width = 475, string? ok = null, string? cancel = null)
+    public Sheet(Window? owner, string title, double width = 475, string? ok = null, string? cancel = null)
     {
         StyleWindow(this, title, owner);
         Width = width;
@@ -89,7 +89,7 @@ public sealed class Sheet : Window
         Dismiss.Named(CloseText);
     }
 }
-public sealed class UserProblem(string message) : Exception(message);
+public class UserProblem(string message) : Exception(message);
 public static class Problems
 {
     public static string Describe(Exception ex) => ex switch

@@ -1,28 +1,35 @@
-Setting up an account
+Add an email account
 
-Use Add account below the folder list. Enter your primary mailbox address and the display name you want recipients to see. Check the suggested provider. For Microsoft 365 or Google Workspace on a custom domain, select Microsoft or Google manually. This build contains no developer-owned OAuth registration. Microsoft and Google each require a desktop app registration you or your organization control.
+1. Choose Add account.
+2. Choose Sign in with Microsoft for Outlook, Hotmail, Live or Microsoft 365. You can leave the address blank. To view and edit your primary Microsoft calendar too, check Also sync my calendar before signing in. If your copy offers Sign in with Google, use it for Gmail or Google Workspace.
+3. In your browser, choose the account you want and allow mail access. Keep LockedIn open. Enter your regular password only on the provider’s website.
 
-Microsoft
+LockedIn checks the mailbox, opens its Inbox and starts syncing. You can close the confirmation tab if it stays open.
 
-1. In the Microsoft Entra admin center open App registrations, then New registration. Choose a name for your desktop application and the audience that includes accounts in any organizational directory and personal Microsoft accounts. The client uses the common endpoint.
-2. In Authentication add a Mobile and desktop applications platform and register http://localhost as the redirect URI. Use the public client authorization code flow. Do not create a web application secret for this app.
-3. Add delegated Microsoft Graph permissions User.Read, Mail.ReadWrite and Mail.Send. The app also requests offline_access. Optional switches use Calendars.ReadWrite for calendar access and MailboxSettings.ReadWrite for automatic replies. Some organizations require administrator consent.
-4. Copy the Application (client) ID into LockedIn. Click Sign in, verify the site login.microsoftonline.com in your browser and consent. Return to the app. Your primary email or user principal name must match the account.
-5. For a shared mailbox add a separate account with your own sign-in and fill in Shared mailbox address. Grant Mail.ReadWrite.Shared and Mail.Send.Shared, plus the required Exchange mailbox access and send rights. Shared mailboxes here are mail-only.
-https://learn.microsoft.com/en-us/entra/identity-platform/quickstart-register-app
-https://learn.microsoft.com/en-us/graph/permissions-reference
+You can add calendar sync later or enable automatic replies in Settings > Accounts. Open the menu beside the account, choose Settings and reconnect, select the feature and sign in again. If you decline calendar access, clear the calendar checkbox and retry to connect mail alone.
 
-Google
+Prefer typing your address? Enter it and choose Continue. For a custom domain, choose the service that hosts your email. If you normally use an alias, try the provider button with the address field empty.
 
-1. In your Google Cloud project enable the Gmail API. Enable the Google Calendar API if you want calendar events. Configure the Google Auth Platform audience and consent. Add your address as a test user when required.
-2. Create an OAuth client of type Desktop app. Enter its client ID and the associated desktop client secret if one is issued. Never enter a Google account password in these fields.
-3. Choose your optional access and click Sign in. Check accounts.google.com in your browser. The app uses a temporary 127.0.0.1 return address, offline access and gmail.modify. The optional scopes are calendar.events and gmail.settings.basic.
-4. Restricted scopes, testing-mode refresh token expiry and Workspace controls may require reauthorization or provider approval. Reconnect from Settings > Accounts.
-https://developers.google.com/identity/protocols/oauth2/native-app
-https://developers.google.com/workspace/gmail/api/auth/scopes
+Trouble signing in?
 
-Other providers
+• If you chose the wrong account, cancel and start again. Choose the matching account in your browser.
+• If Microsoft asks for administrator approval, contact your organization. Use an Outlook.com or Microsoft 365 account with a working mailbox. Signing in with a Microsoft account alone does not create a mailbox.
+• If you see “Sign in again”, select it to reconnect the same mailbox. You can also open Settings > Accounts, select the menu next to your address and choose Settings and reconnect. This keeps your downloaded mail.
+• If sign-in is unavailable in this version, ask the publisher for a copy with that service enabled. You don’t need a developer account to use a configured copy.
+• If Google was prepared on this PC, choose Add account > Sign in with Google. Before sign-in, you can discard the protected credential in Settings > Accounts > Remove unused Google setup. After sign-in, removing the mailbox from this device deletes its local credential.
+• If you work offline, turn off Work offline before connecting. A work or school account might require your administrator’s approval.
 
-Use IMAP and SMTP for Yahoo or iCloud, with a provider-issued app password when required. Confirm both server names and usernames against the provider's documentation. Use TLS on connect for IMAP 993, POP3 995 or SMTP 465, or mandatory STARTTLS where specified, typically SMTP 587. If a separate SMTP password is left blank the incoming password is used on both servers. Both servers must pass certificate validation and login. POP requires UIDL. It leaves the originals on the server. Use only aliases your provider permits.
+Other email accounts
 
-Work offline prevents sync and sign-in. Drafts, scheduled sends and reminders are local. Keep LockedIn open, including minimized, for scheduled work. Check the bell and Outbox for failures. If delivery is uncertain, check the provider's Sent Items before retrying. Removing an account deletes downloaded copies on this PC. Export local mail first.
+Choose Other email accounts for Yahoo, iCloud or a custom mail server. Use the account details from your provider. Confirm both server names before entering an app password. If the SMTP password is blank, LockedIn uses the incoming password for both servers. POP downloads Inbox mail only and leaves the originals on the server.
+
+For a Microsoft shared mailbox, use Other email accounts, choose Microsoft and enter both your sign-in address and the shared address. Your organization must grant access to that mailbox. For calendars, automatic replies or aliases, choose Settings and reconnect on the account menu.
+
+Advanced options
+
+Eligible personal Gmail users can choose Settings > Accounts > Advanced provider settings > Gmail with an app password for a mail-only connection. Google requires 2-Step Verification and a separate 16-character app password. Never enter your regular Gmail password. Revoke the app password with Google if you stop using it.
+https://support.google.com/mail/answer/185833
+
+The Google Personal mode and sign-in setup tools are for people who manage their own apps. The publisher guide explains these options. Keep downloaded client files private.
+
+Keep LockedIn running, even minimized, for scheduled mail and reminders. Review the bell and Outbox for errors. If delivery is uncertain, check Sent Items before retrying. Export any local-only mail you need before removing a mailbox.

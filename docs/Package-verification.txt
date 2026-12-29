@@ -1,4 +1,4 @@
-LockedIn 1.1.0 / Windows x64
+LockedIn 1.5.1 / Windows x64
 NuGet review, December 2026
 Re-run scripts/Audit.ps1 after locked win-x64 restore on a connected Windows build machine.
 The advisory query covers direct and transitive application packages in the lock file.

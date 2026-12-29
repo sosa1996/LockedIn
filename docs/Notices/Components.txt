@@ -1,4 +1,4 @@
-LockedIn 1.1.0 for Windows x64
+LockedIn 1.5.1 for Windows x64
 Third-party software notices
 
 These notices apply to the named components. Packages and runtime files are used unmodified. The license documents and acknowledgments here are included in the executable and in the distribution folder. The public source locations below identify the corresponding upstream code. Opening a URL is optional.
@@ -57,3 +57,9 @@ https://github.com/dotnet/wpf
 https://github.com/dotnet/winforms
 
 The installer uses the Windows .NET Framework. Fonts, system sounds, dialog controls and Windows shell APIs are supplied by Windows. Their files are not distributed with LockedIn.
+
+Provider sign-in assets
+
+Microsoft and Google own their respective names, marks and sign-in assets. The app uses the unchanged Microsoft symbol and the neutral Google sign-in icon at 4x resolution from the providers’ official downloads. The images identify the services offered when configured. They do not imply sponsorship or endorsement.
+https://learn.microsoft.com/en-us/entra/identity-platform/howto-add-branding-in-apps
+https://developers.google.com/identity/branding-guidelines

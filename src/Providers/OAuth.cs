@@ -7,14 +7,21 @@ namespace LockedIn;
 
 // Authorization code + S256 PKCE in the user's default browser. No webview or SDK
 // telemetry, and no persistent listener. Only a random local port is open during sign-in.
-public static class OAuth
+public static partial class OAuth
 {
-    const string Microsoft = "https://login.microsoftonline.com/common/oauth2/v2.0/";
+    static string Microsoft(Account account) => account.MicrosoftPersonalOnly
+        ? "https://login.microsoftonline.com/consumers/oauth2/v2.0/"
+        : "https://login.microsoftonline.com/common/oauth2/v2.0/";
     const string GoogleAuth = "https://accounts.google.com/o/oauth2/v2/auth";
     const string GoogleToken = "https://oauth2.googleapis.com/token";
-    public static async Task<(ApiClient Session, Credentials Secrets)> SignIn(Account a, Credentials c, CancellationToken ct)
+    internal sealed record Verified(ApiClient Session, Credentials Secrets, DateTimeOffset Expires);
+    internal static async Task SignIn(Account a, Credentials c, CancellationToken ct, Action<Verified> save,
+        Action<string>? launch = null, HttpClient? transport = null, string hint = "")
     {
-        ProviderOptions.Validate(a, c, true);
+        ct.ThrowIfCancellationRequested();
+        ProviderOptions.ValidateClient(a.Provider, a.ClientId);
+        if (a.Email.Length > 0 || a.Shared.Length > 0)
+            ProviderOptions.Validate(a, c, true);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromMinutes(5));
         bool google = a.Provider == Provider.Google;
@@ -22,7 +29,11 @@ public static class OAuth
         string challenge = B64(SHA256.HashData(Encoding.ASCII.GetBytes(verifier)));
         using var listener = new TcpListener(IPAddress.Loopback, 0) { ExclusiveAddressUse = true };
         listener.Start(4);
-        string host = (google ? "127.0.0.1" : "localhost") + ":" + ((IPEndPoint)listener.LocalEndpoint).Port;
+        int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+        // Browsers can resolve Microsoft's localhost redirect to either family.
+        // Keep the registered URI and bind exclusively to the two loopback addresses.
+        using var ipv6 = google ? null : LocalIPv6(port);
+        string host = (google ? "127.0.0.1" : "localhost") + ":" + port;
         var redirect = "http://" + host + "/";
         var query = new Dictionary<string, string>
         {
@@ -33,28 +44,64 @@ public static class OAuth
             ["code_challenge"] = challenge,
             ["code_challenge_method"] = "S256",
             ["scope"] = ProviderOptions.Scope(a),
-            ["login_hint"] = a.Email,
-            ["prompt"] = google ? "consent" : "select_account"
+            ["prompt"] = google ? "select_account consent" : "select_account"
         };
+        string expected = a.Email.Length > 0 ? a.Email : hint;
+        if (expected.Length > 0)
+        {
+            if (!ProviderOptions.AddressValid(expected))
+                throw new UserProblem(L("Check your email address.", "تحقق من عنوان بريدك الإلكتروني."));
+            query["login_hint"] = expected;
+            if (google)
+                query["prompt"] = "consent";
+            else
+                query.Remove("prompt");
+        }
         if (google)
             query["access_type"] = "offline";
         else
             query["response_mode"] = "query";
-        var url = (google ? GoogleAuth : Microsoft + "authorize") + "?" + string.Join("&", query.Select(p => Escape(p.Key) + "=" + Escape(p.Value)));
-        Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-        var code = await Listen(listener, host, state, timeout.Token).ConfigureAwait(false);
-        listener.Stop();
-        var result = await Exchange(a, c, new()
+        var url = (google ? GoogleAuth : Microsoft(a) + "authorize") + "?" + string.Join("&", query.Select(p => Escape(p.Key) + "=" + Escape(p.Value)));
+        try
         {
-            ["code"] = code,
-            ["redirect_uri"] = redirect,
-            ["code_verifier"] = verifier,
-            ["grant_type"] = "authorization_code"
-        }, timeout.Token);
-        await result.Session.CheckIdentity(timeout.Token);
-        return (result.Session, result.Secrets);
+            if (launch == null)
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            else
+                launch(url);
+        }
+        catch (System.ComponentModel.Win32Exception)
+        {
+            throw new UserProblem(L("Windows couldn’t open your browser. Check your default browser and try again.", "لم يتمكن Windows من فتح المتصفح. تحقق من المتصفح الافتراضي وحاول مجددًا."));
+        }
+        try
+        {
+            await Listen(listener, ipv6, host, state, timeout.Token, async response =>
+            {
+                if (response.Error.Length != 0)
+                    throw AccessProblem(a.Provider, response.Error, false);
+                var result = await Exchange(a, c, new()
+                {
+                    ["code"] = response.Code,
+                    ["redirect_uri"] = redirect,
+                    ["code_verifier"] = verifier,
+                    ["grant_type"] = "authorization_code"
+                }, timeout.Token, transport).ConfigureAwait(false);
+                await result.Session.CheckIdentity(timeout.Token, expected).ConfigureAwait(false);
+                ProviderOptions.Validate(a, result.Secrets, true);
+                timeout.Token.ThrowIfCancellationRequested();
+                save(new Verified(result.Session, result.Secrets, result.Expires));
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        {
+            throw new UserProblem(L("Sign-in timed out. Start again and keep LockedIn open while you sign in.", "انتهت مهلة تسجيل الدخول. ابدأ مجددًا واترك LockedIn مفتوحًا أثناء تسجيل الدخول."));
+        }
     }
-    internal static string? Callback(string request, string host, string state)
+    internal sealed record BrowserResponse(string Code, string Error)
+    {
+        public override string ToString() => nameof(BrowserResponse);
+    }
+    internal static BrowserResponse? Callback(string request, string host, string state)
     {
         var stop = request.IndexOf("\r\n\r\n", StringComparison.Ordinal);
         if (stop < 0)
@@ -67,115 +114,260 @@ public static class OAuth
             !hosts[0][5..].Trim().Equals(host, StringComparison.OrdinalIgnoreCase))
             return null;
         var q = System.Web.HttpUtility.ParseQueryString(start[1].Substring(2));
-        if (q.GetValues("state") is not [var received] || received != state || q.GetValues("code") is { Length: > 1 })
+        if (q.GetValues("state") is not [var received] || received != state || start[1].Contains('#'))
             return null;
-        if (!string.IsNullOrWhiteSpace(q["error"]))
-            return "";
-        var code = q["code"];
-        return code?.Length is > 0 and < 10000 ? code : null;
+        var codes = q.GetValues("code");
+        var errors = q.GetValues("error");
+        if (codes == null && errors is [var error] && !string.IsNullOrWhiteSpace(error))
+            return new("", error);
+        if (errors == null && codes is [var code] && code.Length is > 0 and < 10000 &&
+            !code.Any(x => char.IsControl(x) || char.IsWhiteSpace(x)))
+            return new(code, "");
+        return null;
     }
-    static async Task<string> Listen(TcpListener listener, string host, string state, CancellationToken ct)
+    static TcpListener? LocalIPv6(int port)
+    {
+        if (!Socket.OSSupportsIPv6)
+            return null;
+        TcpListener? socket = null;
+        try
+        {
+            socket = new TcpListener(IPAddress.IPv6Loopback, port) { ExclusiveAddressUse = true };
+            socket.Server.DualMode = false;
+            socket.Start(4);
+            return socket;
+        }
+        catch (SocketException ex) when (ex.SocketErrorCode is SocketError.AddressNotAvailable or
+            SocketError.AddressFamilyNotSupported or SocketError.ProtocolNotSupported)
+        {
+            socket?.Dispose();
+            return null;
+        }
+        catch
+        {
+            socket?.Dispose();
+            throw;
+        }
+    }
+
+    static async Task<(TcpClient Socket, BrowserResponse Response)> Receive(TcpListener listener, string host, string state, CancellationToken ct)
     {
         while (true)
         {
-            using var socket = await listener.AcceptTcpClientAsync(ct);
-            using var clientTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            clientTimeout.CancelAfter(4000);
+            var socket = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+            bool transfer = false;
             try
             {
-                await using var stream = socket.GetStream();
+                var stream = socket.GetStream();
+                using var read = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                read.CancelAfter(4000);
                 byte[] buffer = new byte[16384];
                 int total = 0;
                 while (total < buffer.Length)
                 {
-                    int n = await stream.ReadAsync(buffer.AsMemory(total), clientTimeout.Token);
+                    int n = await stream.ReadAsync(buffer.AsMemory(total), read.Token).ConfigureAwait(false);
                     if (n == 0)
                         break;
                     total += n;
                     if (buffer.AsSpan(0, total).IndexOf("\r\n\r\n"u8) >= 0)
                         break;
                 }
-                var code = Callback(Encoding.ASCII.GetString(buffer, 0, total), host, state);
-                string message = code?.Length > 0 ? L("Return to LockedIn to finish signing in. You can close this tab.", "عد إلى LockedIn لإكمال تسجيل الدخول. يمكنك إغلاق علامة التبويب.") :
-                    L("The sign-in request was not accepted. Return to LockedIn.", "لم يتم قبول طلب تسجيل الدخول. عد إلى LockedIn.");
-                var bytes = Encoding.UTF8.GetBytes(message);
-                var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (code == null ? "400 Bad Request" : "200 OK") + "\r\nContent-Type: text/plain; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: " + bytes.Length + "\r\n\r\n");
-                await stream.WriteAsync(headers, clientTimeout.Token);
-                await stream.WriteAsync(bytes, clientTimeout.Token);
-                if (code == null)
+                var response = Callback(Encoding.ASCII.GetString(buffer, 0, total), host, state);
+                if (response == null)
+                {
+                    await Reply(stream, false).ConfigureAwait(false);
                     continue;
-                if (code.Length == 0)
-                    throw new UserProblem(L("The provider declined sign-in or consent was canceled.", "رفض المزوّد تسجيل الدخول أو أُلغيت الموافقة."));
-                return code;
+                }
+                transfer = true;
+                return (socket, response);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
             catch (IOException) when (!ct.IsCancellationRequested) { }
+            catch (InvalidOperationException) when (!socket.Connected && !ct.IsCancellationRequested) { }
+            finally
+            {
+                if (!transfer)
+                    socket.Dispose();
+            }
         }
+    }
+
+    static async Task Listen(TcpListener ipv4, TcpListener? ipv6, string host, string state, CancellationToken ct, Func<BrowserResponse, Task> finish)
+    {
+        // A browser can preconnect before issuing its GET. Permit a second, bounded
+        // read on each address, then close every other socket before redeeming a code.
+        using var waiting = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        TcpListener[] sockets = ipv6 == null ? [ipv4, ipv4] : [ipv4, ipv4, ipv6, ipv6];
+        var readers = sockets.Select(s => Receive(s, host, state, waiting.Token)).ToArray();
+        var first = await Task.WhenAny(readers).ConfigureAwait(false);
+        waiting.Cancel();
+        ipv4.Stop();
+        ipv6?.Stop();
+        foreach (var other in readers)
+        {
+            if (other == first)
+                continue;
+            try { (await other.ConfigureAwait(false)).Socket.Dispose(); }
+            catch (Exception ex) when (ex is OperationCanceledException or SocketException or IOException or ObjectDisposedException) { }
+        }
+        var (socket, response) = await first.ConfigureAwait(false);
+        using var accepted = socket;
+        var stream = accepted.GetStream();
+        bool saved = false;
+        try
+        {
+            ct.ThrowIfCancellationRequested();
+            await finish(response).ConfigureAwait(false);
+            saved = true;
+        }
+        finally
+        {
+            // Closing a tab after consent must not undo a successful connection.
+            await Reply(stream, saved).ConfigureAwait(false);
+        }
+    }
+    static async Task Reply(NetworkStream stream, bool saved)
+    {
+        string title = saved ? L("You're signed in", "تم تسجيل الدخول") : L("Sign-in incomplete", "لم يكتمل تسجيل الدخول");
+        string detail = saved ? L("Your mailbox is ready in LockedIn. You can close this tab.", "بريدك جاهز في LockedIn. يمكنك إغلاق هذه الصفحة.")
+            : L("Return to LockedIn to try again.", "عد إلى LockedIn للمحاولة مجددًا.");
+        // Remove provider query parameters from browser history. Only a new,
+        // single-entry tab may attempt to close itself after the database commit.
+        var nonce = Convert.ToBase64String(RandomNumberGenerator.GetBytes(18));
+        string close = saved ? "if (history.length === 1) window.close();" : "";
+        var page = $$"""
+            <!doctype html><html lang="{{L("en", "ar")}}" dir="{{L("ltr", "rtl")}}">
+            <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+            <title>LockedIn</title><style>
+            body {margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f7fb;color:#162841;font:17px/1.5 'Segoe UI',sans-serif}
+            main {background:white;border:1px solid #dce5ef;border-radius:16px;padding:36px;margin:20px;max-width:26em}
+            b {color:#0f6cbd} h1 {margin:16px 0 6px;font-size:28px} p {margin:0}
+            </style><main><b>LockedIn</b><h1>{{title}}</h1><p>{{detail}}</p></main>
+            <script nonce="{{nonce}}">history.replaceState(null, "", "/"); {{close}}</script></html>
+            """;
+        var bytes = Encoding.UTF8.GetBytes(page);
+        var headers = Encoding.ASCII.GetBytes("HTTP/1.1 " + (saved ? "200 OK" : "400 Bad Request") +
+            "\r\nContent-Type: text/html; charset=utf-8\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'; script-src 'nonce-" +
+            nonce + "'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nConnection: close\r\nContent-Length: " + bytes.Length + "\r\n\r\n");
+        try
+        {
+            using var write = new CancellationTokenSource(2000);
+            await stream.WriteAsync(headers, write.Token).ConfigureAwait(false);
+            await stream.WriteAsync(bytes, write.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException) { }
     }
     internal static async Task<(ApiClient Session, Credentials Secrets, DateTimeOffset Expires)> Exchange(Account a, Credentials c, Dictionary<string, string> fields, CancellationToken ct, HttpClient? transport = null)
     {
+        ct.ThrowIfCancellationRequested();
+        ProviderOptions.ValidateClient(a.Provider, a.ClientId);
+        bool renewal = fields["grant_type"] == "refresh_token";
         var google = a.Provider == Provider.Google;
         fields["client_id"] = a.ClientId;
+        // Never forward a caller-supplied secret or allow one into a Microsoft request.
+        fields.Remove("client_secret");
         if (google && !string.IsNullOrWhiteSpace(c.ClientSecret))
             fields["client_secret"] = c.ClientSecret;
         if (!google)
             fields["scope"] = ProviderOptions.Scope(a);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
-        using var request = new HttpRequestMessage(HttpMethod.Post, google ? GoogleToken : Microsoft + "token") { Content = new FormUrlEncodedContent(fields) };
+        var content = new FormUrlEncodedContent(fields);
+        fields.Remove("client_secret");
+        using var request = new HttpRequestMessage(HttpMethod.Post, google ? GoogleToken : Microsoft(a) + "token") { Content = content };
         using var res = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
         if (!res.IsSuccessStatusCode)
-            throw new ProviderFailure(res.StatusCode, a.Provider + " OAuth");
-        var body = JsonSerializer.Deserialize<JsonElement>(await Read(res, 65536, timeout.Token));
+            throw await TokenFailure(res, a, renewal, timeout.Token).ConfigureAwait(false);
+        var body = JsonSerializer.Deserialize<JsonElement>(await Read(res, 65536, timeout.Token).ConfigureAwait(false), TokenJson);
         var token = body.Str("access_token");
         string refresh = body.Str("refresh_token");
-        if (refresh.Length == 0 && fields["grant_type"] == "refresh_token")
+        if (refresh.Length == 0 && renewal)
             refresh = c.Refresh;
-        if (refresh.Length == 0 || token.Length == 0 || !string.Equals(body.Str("token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
-            throw new UserProblem(L("The provider did not grant offline access. Reconnect and allow the requested permissions.", "لم يمنح المزوّد وصولًا دون اتصال. أعد الاتصال وامنح الأذونات المطلوبة."));
+        if (string.IsNullOrWhiteSpace(refresh) || refresh.Any(char.IsControl) || string.IsNullOrWhiteSpace(token) ||
+            token.Any(x => char.IsControl(x) || char.IsWhiteSpace(x)) || !string.Equals(body.Str("token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
+            throw new ReconnectRequired(L("The provider did not grant offline access. Reconnect and allow the requested permissions.", "لم يمنح المزوّد وصولًا دون اتصال. أعد الاتصال وامنح الأذونات المطلوبة."));
+        CheckGrant(a, body);
         int ttl = int.TryParse(body.Str("expires_in"), out int expires) ? Math.Clamp(expires, 30, 86400) : 300;
         return (new ApiClient(a, token, transport), c with
         {
             Refresh = refresh,
+            ClientSecret = google ? c.ClientSecret : "",
             Password = "",
             OutPassword = ""
         }, DateTimeOffset.UtcNow.AddSeconds(ttl));
     }
-    public static Task<(ApiClient Session, Credentials Secrets, DateTimeOffset Expires)> Renew(Account a, Credentials c, CancellationToken ct) =>
+    internal static Task<(ApiClient Session, Credentials Secrets, DateTimeOffset Expires)> Renew(Account a, Credentials c, CancellationToken ct, HttpClient? transport = null) =>
         Exchange(a, c, new()
         {
             ["grant_type"] = "refresh_token",
             ["refresh_token"] = c.Refresh
-        }, ct);
+        }, ct, transport);
 }
 
-public sealed class Sessions(Vault vault)
+public sealed class Sessions
 {
-    readonly Dictionary<string, (ApiClient Api, DateTimeOffset Exp)> cache = [];
-    readonly SemaphoreSlim gate = new(1, 1);
-    public void Forget(string id)
+    sealed record Cached(ApiClient Api, DateTimeOffset Expires);
+    sealed class Slot
     {
-        lock (cache)
-            cache.Remove(id);
+        public readonly SemaphoreSlim Gate = new(1, 1);
+        public volatile Cached? Session;
+        public volatile bool NeedsSignIn;
     }
+    readonly System.Collections.Concurrent.ConcurrentDictionary<string, Slot> slots = new();
+    readonly Vault vault;
+    readonly HttpClient? transport;
+    public Sessions(Vault vault) : this(vault, null) { }
+    internal Sessions(Vault vault, HttpClient? transport)
+    {
+        this.vault = vault;
+        this.transport = transport;
+    }
+    public bool NeedsSignIn(string id) => slots.TryGetValue(id, out var slot) && slot.NeedsSignIn;
+    public void Forget(string id) => slots.TryRemove(id, out _);
+
+    // Replacing the entire slot prevents a late response from an old sign-in
+    // invalidating the current session, even if the provider reuses a refresh token.
+    internal void Remember(OAuth.Verified result) =>
+        slots[result.Session.Account.Id] = new Slot { Session = new(result.Session, result.Expires) };
+
     public async Task<ApiClient> Get(Account a, CancellationToken ct)
     {
-        await gate.WaitAsync(ct).ConfigureAwait(false);
+        var slot = slots.GetOrAdd(a.Id, _ => new Slot());
+        await slot.Gate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
-            lock (cache)
-            if (cache.TryGetValue(a.Id, out var item) && item.Exp > DateTimeOffset.UtcNow.AddMinutes(3))
-                return item.Api;
+            void CheckCurrent(Credentials? previous = null)
+            {
+                ct.ThrowIfCancellationRequested();
+                if (!slots.TryGetValue(a.Id, out var current) || current != slot ||
+                    previous != null && (!vault.HasAccount(a.Id) || vault.Secrets(a.Id) != previous))
+                    throw new OperationCanceledException();
+            }
+            CheckCurrent();
+            if (slot.Session is { Api.Rejected: false } entry && entry.Expires > DateTimeOffset.UtcNow.AddMinutes(3))
+                return entry.Api;
             var c = vault.Secrets(a.Id);
-            var result = await OAuth.Renew(a, c, ct).ConfigureAwait(false);
-            if (!vault.HasAccount(a.Id))
-                throw new OperationCanceledException();
-            if (result.Secrets != c)
-                vault.SaveSecrets(a.Id, result.Secrets);
-            lock (cache)
-                cache[a.Id] = (result.Session, result.Expires);
-            return result.Session;
+            try
+            {
+                var result = await OAuth.Renew(a, c, ct, transport).ConfigureAwait(false);
+                vault.Atomic(() =>
+                {
+                    CheckCurrent(c);
+                    if (result.Secrets != c)
+                        vault.SaveSecrets(a.Id, result.Secrets);
+                });
+                slot.Session = new(result.Session, result.Expires);
+                slot.NeedsSignIn = false;
+                return result.Session;
+            }
+            catch (ReconnectRequired)
+            {
+                CheckCurrent(c);
+                slot.Session = null;
+                slot.NeedsSignIn = true;
+                throw;
+            }
         }
-        finally { gate.Release(); }
+        finally { slot.Gate.Release(); }
     }
 }

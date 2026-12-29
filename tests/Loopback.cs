@@ -332,6 +332,27 @@ internal static partial class Program
             peer.Commands.Count(x => x.StartsWith("RCPT") && x.Contains("NOTIFY=")) == 2, "SMTP STARTTLS precedes login and DSN covers both recipients");
         Check(peer.Commands.Any(x => x.StartsWith("RCPT") && x.Contains(draft.Bcc)) &&
             !peer.Data.Any(x => x.Contains(draft.Bcc)) && peer.Data.Contains("Local body"), "SMTP envelope includes Bcc while the transmitted MIME omits Bcc");
+        var incomingTest = new Peer(cert, ct);
+        var outgoingTest = new Peer(cert, ct);
+        var personal = MainWindow.GmailMailbox("synthetic@gmail.com");
+        var appPassword = MainWindow.GmailAppPassword("abcd efgh ijkl mnop");
+        Check(personal.Provider == Provider.Imap && personal.InHost == "imap.gmail.com" && personal.InPort == 993 &&
+            !personal.InStartTls && personal.OutHost == "smtp.gmail.com" && personal.OutPort == 587 &&
+            personal.OutStartTls && personal.User == personal.Email && personal.SmtpUser == personal.Email &&
+            appPassword.Password == "abcdefghijklmnop", "Gmail app password normalization and fixed TLS host pair");
+        await incomingTest.Run(async imapPort =>
+        {
+            await outgoingTest.Run(async smtpPort =>
+            {
+                var local = personal with { InHost = "127.0.0.1", InPort = imapPort, OutHost = "127.0.0.1", OutPort = smtpPort };
+                await using var check = new ProtocolMail(new SyncBatch(db, local, new Preferences()), appPassword, type =>
+                    type == typeof(ImapClient) ? incomingTest.Client(type) : outgoingTest.Client(type));
+                await check.Verify(ct);
+            }, outgoingTest.Smtp, implicitTls: false);
+        }, incomingTest.Imap);
+        Check(incomingTest.Commands.Contains("LOGIN") && outgoingTest.Commands.Contains("AUTH") &&
+            incomingTest.Transfers == 0 && outgoingTest.Transfers == 0 && !db.HasAccount(personal.Id),
+            "Gmail-style connection checks both local TLS services before saving, without message transfers");
         var broken = account with
         {
             Id = Ids.New(),

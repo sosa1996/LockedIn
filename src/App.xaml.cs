@@ -75,6 +75,32 @@ public partial class App : Application
             return;
         base.OnStartup(e);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (e.Args is ["--verify-microsoft-distribution"])
+        {
+            Shutdown(DesktopClient.MicrosoftDistribution && DesktopClient.Bundled(Provider.Microsoft) is { Secret.Length: 0, MicrosoftPersonalOnly: false } &&
+                DesktopClient.Bundled(Provider.Google) == null && !DesktopClient.GoogleMailboxOnly ? 0 : 14);
+            return;
+        }
+        if (e.Args is ["--verify-google-mailbox"])
+        {
+            Shutdown(DesktopClient.GoogleMailboxOnly && DesktopClient.Bundled(Provider.Google) != null ? 0 : 14);
+            return;
+        }
+        if (e.Args is [var option] && (option == "--verify-provider-ids" || option.StartsWith("--verify-provider-set=", StringComparison.Ordinal)))
+        {
+            // Check the packaged metadata without opening a Windows profile or browser.
+            bool google = DesktopClient.Bundled(Provider.Google) != null;
+            bool microsoft = DesktopClient.Bundled(Provider.Microsoft) != null;
+            var included = (microsoft, google) switch
+            {
+                (true, true) => "both",
+                (true, false) => "microsoft",
+                (false, true) => "google",
+                _ => "none"
+            };
+            Shutdown((option == "--verify-provider-ids" ? included == "both" : option == "--verify-provider-set=" + included) ? 0 : 14);
+            return;
+        }
         if (e.Args is ["--self-test"])
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -90,6 +116,21 @@ public partial class App : Application
         }
         try
         {
+            if (e.Args is ["--setup-google"])
+            {
+                ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                if (!DesktopClient.GoogleMailboxOnly)
+                {
+                    Shutdown(14);
+                    return;
+                }
+                using var db = new Vault(DataDirectory, setupOnly: true);
+                Ui.ApplyTheme(db.LoadPreferences());
+                var setup = LockedIn.MainWindow.PrepareGoogleDialog(db);
+                MainWindow = setup;
+                Shutdown(setup.ShowDialog() == true && DesktopClient.PreparedGoogle(db) != null ? 0 : 15);
+                return;
+            }
             var window = new MainWindow(DataDirectory);
             MainWindow = window;
             window.Show();

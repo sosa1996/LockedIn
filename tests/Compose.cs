@@ -21,6 +21,12 @@ internal static partial class Program
         var first = Invisible(main.CreateAccountDialog(main, null));
         Capture((FrameworkElement)first.Content, "add-account");
         first.Close();
+        var google = Invisible(main.ClientSetup(main, Provider.Google));
+        Capture((FrameworkElement)google.Content, "setup-google");
+        google.Close();
+        var microsoft = Invisible(main.ClientSetup(main, Provider.Microsoft));
+        Capture((FrameworkElement)microsoft.Content, "setup-microsoft");
+        microsoft.Close();
         var server = Invisible(main.CreateAccountDialog(main, a));
         Capture((FrameworkElement)server.Content, "configure");
         server.Close();

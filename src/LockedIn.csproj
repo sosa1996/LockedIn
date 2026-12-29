@@ -23,10 +23,17 @@
     <Content Include="$(RustDll)" Link="lockedin_core.dll" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
     <Resource Include="Assets\LockedIn.ico" />
     <Resource Include="Assets\LockedIn.png" />
+    <Resource Include="Assets\GoogleSignIn.png" />
+    <Resource Include="Assets\MicrosoftSignIn.png" />
     <EmbeddedResource Include="Assets\UpdateKey.pem" LogicalName="LockedIn.UpdateKey.pem" />
     <EmbeddedResource Include="..\docs\Notices\**\*" LogicalName="Notices.%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="..\docs\Account-setup*.txt" LogicalName="Help.%(Filename)%(Extension)" WithCulture="false" />
     <InternalsVisibleTo Include="LockedIn.Tests" />
+    <!-- Native desktop OAuth uses public identifiers. Never embed registration files or secrets. -->
+    <AssemblyMetadata Include="MicrosoftDesktopId" Value="$(LockedInMicrosoftDesktopId)" Condition="'$(LockedInMicrosoftDesktopId)' != ''" />
+    <AssemblyMetadata Include="MicrosoftDistribution" Value="true" Condition="'$(LockedInMicrosoftDesktopId)' != '' and '$(LockedInMicrosoftDistribution)' == 'true'" />
+    <AssemblyMetadata Include="GoogleDesktopId" Value="$(LockedInGoogleDesktopId)" Condition="'$(LockedInGoogleDesktopId)' != ''" />
+    <AssemblyMetadata Include="GoogleMailboxOnly" Value="true" Condition="'$(LockedInGoogleDesktopId)' != '' and '$(LockedInGoogleMailboxOnly)' == 'true'" />
   </ItemGroup>
   <Target Name="BuildRustCore" BeforeTargets="PrepareForBuild"
           Inputs="$(MSBuildProjectDirectory)\..\native\Cargo.toml;$(MSBuildProjectDirectory)\..\native\Cargo.lock;$(MSBuildProjectDirectory)\..\scripts\Rust.ps1;@(RustSource)"
@@ -46,5 +53,3 @@
     </ItemGroup>
   </Target>
 </Project>
-
-

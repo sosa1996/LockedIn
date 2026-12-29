@@ -66,6 +66,8 @@ internal static partial class Program
                 VisualTests();
                 Check(probes.Attempts == 0, "offline WPF session made no managed DNS or socket connection attempts");
             }
+            if (args.Contains("--ui") || args.Contains("--browser"))
+                BrowserTests();
             Console.WriteLine($"{passed} checks passed.");
             return 0;
         }

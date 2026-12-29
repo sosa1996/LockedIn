@@ -39,14 +39,64 @@ public sealed partial class MainWindow
                     Item(L("Remove from this device", "إزالة من هذا الجهاز"), () => RemoveAccount(a), TrashIcon)), 17, 35);
                 more.Pos(line, 2);
                 Add(Card(line, 6, 12).Space(0, 8, 0, 0));
+                if (a.OAuth && parent.syncer.Sessions.NeedsSignIn(a.Id))
+                    Add(ActionButton(L("Sign in again", "تسجيل الدخول مجددًا"), () =>
+                    {
+                        parent.ShowConnection(this, parent.ReconnectDialog(this, a));
+                        ShowSection(selected);
+                    }, SyncIcon));
             }
             if (Accounts.Count > 0)
             {
                 Section(L("Default sending account", "حساب الإرسال الافتراضي"));
                 Add(Choice(Accounts.Select(a => a.Address), Math.Max(0, Accounts.FindIndex(a => a.Id == edit.DefaultAccount)), i => edit.DefaultAccount = Accounts[i].Id));
             }
-            Add(Note(L("Microsoft and Google require a registered desktop client. For aliases, the server must also allow sending as each address.",
-                "يتطلب Microsoft وGoogle تسجيل عميل لسطح المكتب. يجب أن يسمح الخادم أيضًا بالإرسال من كل عنوان بديل.")));
+            void ConnectAdvanced(Sheet sheet)
+            {
+                if (!parent.ShowConnection(this, sheet))
+                    return;
+                edit.DefaultAccount = parent.prefs.DefaultAccount;
+                ShowSection(selected);
+            }
+            if (DesktopClient.HasGoogleSetup(db))
+            {
+                if (DesktopClient.GoogleMailboxOnly)
+                    Add(Note(L("Google is ready. Choose Add account, then Sign in with Google.",
+                        "Google جاهز. اختر إضافة حساب ثم تسجيل الدخول باستخدام Google.")));
+                Add(ActionButton(L("Remove unused Google setup", "إزالة إعداد Google غير المستخدم"), () =>
+                {
+                    if (Dialogs.Confirm(this, L("Remove Google setup?", "إزالة إعداد Google؟"),
+                        L("This deletes the unused Google desktop credential on this PC. Connected mailboxes are unchanged.",
+                            "سيُحذف مفتاح تطبيق Google غير المستخدم من هذا الجهاز. لن تتأثر صناديق البريد المتصلة."), DeleteText))
+                    {
+                        DesktopClient.ClearGoogleSetup(db);
+                        ShowSection(selected);
+                    }
+                }, TrashIcon));
+            }
+            else if (DesktopClient.GoogleMailboxOnly)
+            {
+                var mailbox = parent.OwnerGoogleAccount();
+                Add(ActionButton(mailbox == null ? L("Connect Google on this PC", "ربط Google على هذا الجهاز")
+                    : L("Update Google connection", "تحديث اتصال Google"),
+                    () => ConnectAdvanced(parent.GoogleOwnerDialog(this, DesktopClient.Bundled(Provider.Google)!, mailbox)), SettingsIcon));
+            }
+            var setup = V(
+                ActionButton(L("Google Personal mode", "الوضع الشخصي في Google"), () =>
+                    ConnectAdvanced(parent.ClientSetup(this, Provider.Google, new Account { Provider = Provider.Google, PersonalOAuth = true }, "")), SettingsIcon),
+                ActionButton(L("Gmail with an app password", "Gmail بكلمة مرور تطبيق"), () =>
+                    ConnectAdvanced(parent.GmailSetup(this, "")), MailIcon));
+            foreach (var account in Accounts.Where(x => x.PersonalOAuth && x.Provider == Provider.Google && !DesktopClient.IsMailboxClient(x.ClientId)))
+                setup.Children.Add(ActionButton(L("Replace registration for ", "استبدال تسجيل ") + account.Address, () =>
+                    ConnectAdvanced(parent.ClientSetup(this, Provider.Google, account)), SettingsIcon));
+            foreach (var provider in new[] { Provider.Microsoft, Provider.Google })
+                setup.Children.Add(ActionButton(provider + " · " + L("Sign-in setup", "إعداد تسجيل الدخول"),
+                    () => parent.ClientSetup(this, provider).ShowDialog(), SettingsIcon));
+            Add(new Expander
+            {
+                Header = L("Advanced provider settings", "إعدادات المزوّد المتقدمة"),
+                Content = setup
+            }.Space(0, 16, 0, 0));
         }
         void RemoveAccount(Account a)
         {
@@ -154,12 +204,12 @@ public sealed partial class MainWindow
                     if (previous != null)
                         list.Remove(previous);
                     if (def.IsChecked == true)
-                    for (int i = 0; i < list.Count; i++)
-                    if (list[i].Account == id)
-                        list[i] = list[i] with
-                        {
-                            Default = false
-                        };
+                        for (int i = 0; i < list.Count; i++)
+                            if (list[i].Account == id)
+                                list[i] = list[i] with
+                                {
+                                    Default = false
+                                };
                     list.Add(new Snippet(previous?.Id ?? Ids.New(), title.Text.Trim(), text.Text, id, signature && def.IsChecked == true));
                     return Task.FromResult(true);
                 };

@@ -2,9 +2,9 @@
 
 A standalone, ad-free mail client for Windows x64 with an encrypted local mailbox, calendar, contacts, tasks, and an English or Arabic interface. Built with a C# WPF interface on .NET 10 and a bundled Rust library for message text and IMAP inventory processing. Outlook and Office are unnecessary.
 
-**Version 1.1.0 · Preview for evaluation.** No live provider was connected during development. Before using this as your primary client, test with a secondary mailbox and keep your existing client and backups available. The [comparison and limitations](docs/Comparison.md) and [verification record](docs/Tests.md) identify the gaps.
+**Version 1.5.1 · Preview for evaluation.** No live mailbox was connected during testing. Before using this as your primary client, test with a secondary mailbox and keep your existing client and backups available. The [comparison and limitations](docs/Comparison.md) and [verification record](docs/Tests.md) identify the gaps.
 
-The [Rust migration and benchmarks](docs/Rust.md) cover the changed processing paths, native loading and managed fallback. The desktop UI and profile format are unchanged. No Rust installation is needed to run the application.
+The [Rust migration and benchmarks](docs/Rust.md) cover the changed processing paths, native loading and managed fallback. The mail interface uses WPF and the existing encrypted profile. No Rust installation is needed to run the application.
 
 ![LockedIn inbox in the light theme](docs/inbox.png)
 
@@ -21,8 +21,16 @@ Get-FileHash .\LockedInSetup.exe -Algorithm SHA256
 ~~~
 
 3. The Windows executables do not carry an Authenticode signature. Windows may show a warning. Verify the source and digest first. Do not disable Windows protections. The signed update manifest serves a separate purpose.
-4. Use **Add account** under the folder pane. For Microsoft or Google, supply a registered desktop client ID and complete authorization in your default browser. A Google desktop client may also have a client secret. No publisher ID or password is bundled. See the [English guide](docs/Account-setup.txt) or [دليل إعداد الحساب](docs/Account-setup-ar.txt). For IMAP, SMTP and POP use the TLS settings and app password required by your provider.
+4. Open **Add account**. In the Microsoft build, check **Also sync my calendar** if you want calendar access, then choose **Sign in with Microsoft**. You can leave the address blank. Choose your account in the browser and review access. LockedIn opens the verified Inbox. Builds with Google enabled also offer **Sign in with Google**. See the [English guide](docs/Account-setup.txt) or [دليل إعداد الحساب](docs/Account-setup-ar.txt).
 5. You can start without a connection. Press **Ctrl+O** to import trusted EML, MSG or compatible PST files. Use **People → Import CSV** for UTF-8 comma-separated contacts. Use **Settings → Language** for Arabic. The calendar, contacts and tasks can all be used locally.
+
+### Sign-in availability
+
+For a Microsoft distribution, register LockedIn once for both personal accounts and accounts in any Entra directory. The [publisher walkthrough](docs/Microsoft.md) covers the required directory, permissions, verification and build. People installing the configured copy choose **Sign in with Microsoft**. Their organization may require administrator approval.
+
+The publisher must [enable each provider](docs/Publisher.md) before distributing the app. An unconfigured build cannot start live sign-in for that service. The normal sign-in dialog never asks users to create a developer account, supply a client ID or import credentials. People managing their own app can opt into Google Personal mode or use a local registration in **Settings > Accounts > Advanced provider settings**. The separate Gmail app-password option there is for mail only. Choose **Other email accounts** for IMAP, SMTP and POP.
+
+For a **Google connection prepared on this PC**, choose **Add account → Sign in with Google**. After the browser returns, the verified mailbox is the only account that can use the saved app credential. Remove the mailbox to delete it. Before the first connection, choose **Settings → Accounts → Remove unused Google setup** to discard it. Copying the app to another computer does not transfer your configuration.
 
 ## Everyday controls
 
@@ -57,6 +65,8 @@ Use Windows x64, PowerShell 7.4 or newer, a [.NET 10 SDK](https://dotnet.microso
 ~~~
 
 This builds the Rust library offline, runs its unit tests, restores locked .NET dependencies, builds the app and tests, audits packages, runs isolated checks including 100,000 messages, publishes the compressed self-contained executable, builds and verifies Setup, and generates both ZIPs and checksums in **artifacts\Release**. The EXE may extract runtime components to a per-user temporary directory. **-CompileOnly** skips tests and packaging. **-NoRestore** reuses an existing self-contained restore. Rebuilds can differ in timestamps, toolchain, runtime and signatures. Use the checksum file from the same build.
+
+Use **-MicrosoftManifest** with the Microsoft Graph-format Entra manifest to validate the registration and package Microsoft sign-in independently of Google. Use **-RequireBrowserSignIn** to require both public app IDs and check them inside the final executable. The [publisher instructions](docs/Publisher.md) describe how to enable both providers without asking users to register their own apps. Source builds contain no publisher IDs by default.
 
 **-SignUpdate** is optional and only works with the original Windows-protected publishing key. The private key is excluded from source control and all archives. To start a separate distribution from a fresh copy, run **.\scripts\ReleaseKey.ps1 -ReplacePublicKey** before its first build, protect the resulting .local directory, and build with **-SignUpdate**. Existing clients will not trust that new key. Increment the three-part version in Directory.Build.props for future updates. Add new project files explicitly to SourceFiles.txt.
 

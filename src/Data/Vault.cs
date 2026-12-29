@@ -26,10 +26,20 @@ public sealed partial class Vault : IDisposable
     static readonly byte[] Purpose = "LockedIn/profile/v1"u8.ToArray();
     static byte[] Protect(byte[] input) => ProtectedData.Protect(input, Purpose, DataProtectionScope.CurrentUser);
     static byte[] Unprotect(byte[] input) => ProtectedData.Unprotect(input, Purpose, DataProtectionScope.CurrentUser);
-    public Vault(string directory)
+    internal void RequireLocalGoogleStorage()
+    {
+        FileSafety.RequireLocal(FilePath);
+        FileSafety.RequireLocal(IOPath.Combine(DirectoryPath, "profile.key"));
+        if (new DriveInfo(IOPath.GetPathRoot(FilePath)!).DriveType != DriveType.Fixed)
+            throw new UserProblem(L("Keep the Google connection on this PC’s fixed drive.",
+                "احتفظ باتصال Google على القرص الثابت لهذا الجهاز."));
+    }
+    public Vault(string directory, bool setupOnly = false)
     {
         DirectoryPath = IOPath.GetFullPath(directory);
         Directory.CreateDirectory(DirectoryPath);
+        if (setupOnly)
+            RequireLocalGoogleStorage();
         var keyFile = IOPath.Combine(DirectoryPath, "profile.key");
         if (!File.Exists(keyFile))
         {
@@ -75,7 +85,8 @@ public sealed partial class Vault : IDisposable
                 if (Value<long>("SELECT COUNT(*) FROM pragma_table_info('pending') WHERE name='source'") == 0)
                     Run("ALTER TABLE pending ADD COLUMN source TEXT NOT NULL DEFAULT ''");
             });
-            Run("UPDATE letters SET delivery=3,error=@0 WHERE delivery=2", L("Delivery interrupted. Check Sent Items before retrying.", "توقف الإرسال. راجع العناصر المرسلة قبل المحاولة مجددًا."));
+            if (!setupOnly)
+                Run("UPDATE letters SET delivery=3,error=@0 WHERE delivery=2", L("Delivery interrupted. Check Sent Items before retrying.", "توقف الإرسال. راجع العناصر المرسلة قبل المحاولة مجددًا."));
         }
         catch { db.Dispose(); throw; }
     }
@@ -209,22 +220,26 @@ public sealed partial class Vault : IDisposable
     {
         Atomic(() => { Put("account", a.Id, a); SaveSecrets(a.Id, credentials); });
     }
-    public void SaveSecrets(string id, Credentials data)
+    public void SaveSecrets(string id, Credentials data) => SaveProtected("credential", id, data);
+    internal void SaveProtected<T>(string kind, string id, T data)
     {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(data);
         try
         {
-            PutBytes("credential", id, Protect(bytes));
+            PutBytes(kind, id, Protect(bytes));
         }
         finally { CryptographicOperations.ZeroMemory(bytes); }
     }
-    public Credentials Secrets(string id)
+    public Credentials Secrets(string id) => ReadProtected<Credentials>("credential", id) ?? throw new CryptographicException();
+    internal T? ReadProtected<T>(string kind, string id) where T : class
     {
-        var b = Value<byte[]>("SELECT data FROM kv WHERE kind='credential' AND id=@0", id) ?? throw new CryptographicException();
+        var b = Value<byte[]>("SELECT data FROM kv WHERE kind=@0 AND id=@1", kind, id);
+        if (b == null)
+            return null;
         var plain = Unprotect(b);
         try
         {
-            return JsonSerializer.Deserialize<Credentials>(plain) ?? throw new CryptographicException();
+            return JsonSerializer.Deserialize<T>(plain) ?? throw new CryptographicException();
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
     }

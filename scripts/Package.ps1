@@ -12,6 +12,7 @@ if (-not ($files -contains 'SourceFiles.txt') -or ($files | Sort-Object -Unique)
 foreach ($relative in $files) {
     if ($relative -notmatch '^[A-Za-z0-9_./-]+$' -or $relative.Contains('..') -or
         $relative -notmatch '^(\.editorconfig|\.gitignore|\.gitattributes|Build\.ps1|README\.md|NuGet\.config|Directory\.Build\.props|SourceFiles\.txt|(docs|installer|scripts|src|tests|native)/[^.].+)$' -or
+        $relative -match '(^|/)(credentials|client_secret)[^/]*\.json$' -or
         $relative -match '(^|/)(bin|obj|target|artifacts|\.local|\.tools)/|\.(exe|dll|pfx|key|db|pst|eml|msg|zip|log)$') {
         throw "Forbidden source path $relative."
     }

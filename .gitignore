@@ -21,3 +21,5 @@ artifacts/
 .env*
 **/credentials*.json
 **/client_secret*.json
+**/LockedIn.json
+**/LockedIn.manifest.json

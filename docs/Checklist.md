@@ -75,7 +75,24 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Run Rust unit tests, the WPF suite in both modes, the standalone EXE with its bundled DLL, and missing and corrupt DLL fallback checks.
 - [ ] Measure wall-clock synchronization and resource use against large live IMAP accounts.
 
-## 9. Delivery
+## 9. Browser sign-in
+
+- [x] Add Microsoft and Google provider buttons, discover the authenticated mailbox, and keep manual account setup available.
+- [x] Test English and Arabic layouts, real loopback callbacks with simulated provider responses, cancellation, declined access, missing profiles and duplicate accounts.
+- [x] Test sign-in by email and Continue, mismatched identities, custom domain selection and returning to the correct Inbox.
+- [x] Keep registration, secrets and app passwords out of the normal provider buttons. Exercise dedicated Google Personal mode and the Microsoft consumers authority in advanced settings.
+- [x] Verify ordinary sign-in on a clean profile with synthetic publisher IDs. Confirm cancellation never creates an account.
+- [x] Check incomplete grants, denial, token rotation, concurrent refresh, stale sessions and recovery after revocation.
+- [x] Check opt-in personal Gmail app-password setup, fixed endpoints, input validation and both TLS mail logins with synthetic test data.
+- [x] Test protected Google desktop setup, verification in the browser, rollback, renewal and local removal with synthetic credentials.
+- [x] Validate a Microsoft Graph-format manifest and reject unsupported audiences, unsafe redirects and application permissions.
+- [x] Check the registered public client, eight delegated scopes and local return addresses for personal and organizational sign-in without using an account.
+- [x] Test calendar opt-in and a missing calendar grant on a clean Microsoft installation using simulated Microsoft responses.
+- [x] Simulate a Microsoft-only installation, Graph identity matching, SMTP aliases, work sign-in names and unavailable or restricted mailboxes.
+- [ ] Confirm the publisher registration can be used by a personal account and by a Microsoft 365 account in another directory.
+- [ ] Verify the complete live flow in both provider consoles with controlled test mailboxes.
+
+## 10. Delivery
 
 - [x] Build and exercise the standalone x64 host and installer isolation checks on Windows 10.
 - [x] Document installation, account setup, security findings, comparison, tested behavior, licensing and gaps.

@@ -168,8 +168,8 @@ public sealed partial class MainWindow
         var s = new Sheet(this, L("Getting started", "بدء الاستخدام"), 575);
         s.ReadOnly();
         s.Add(Txt(L("Connect your mail", "توصيل بريدك"), 16, "Text", true),
-            Note(L("Add a Microsoft or Google account with your registered desktop OAuth client, or use a TLS mail server with an app password. Setup instructions are included with the app.",
-                "أضف حساب Microsoft أو Google باستخدام عميل OAuth مسجل لسطح المكتب، أو استخدم خادم بريد آمن مع كلمة مرور للتطبيق. تعليمات الإعداد مرفقة.")),
+            Note(L("Select Add account, enter your email address and choose Continue. You can also select Microsoft or Google directly. Use advanced setup for shared mailboxes and other servers.",
+                "اختر إضافة حساب وأدخل عنوان بريدك ثم اختر متابعة. يمكنك أيضًا اختيار Microsoft أو Google مباشرة. استخدم الإعداد المتقدم لصناديق البريد المشتركة والخوادم الأخرى.")),
             Outline(L("Account setup", "إعداد الحساب"), () => AccountGuide(s)).Space(0, 0, 0, 12),
             Txt(L("Work locally", "العمل محليًا"), 16, "Text", true),
             Note(L("Open mail files with Ctrl+O. Drafts and scheduled messages stay on this computer. Keep LockedIn running for reminders, automatic sync and delivery.",

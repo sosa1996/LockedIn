@@ -111,6 +111,10 @@ public record Account
     public bool OutStartTls { get; set; } = true;
     public string SmtpUser { get; set; } = "";
     public string ClientId { get; set; } = "";
+    // A Google registration restricted to this mailbox, including Personal mode.
+    public bool PersonalOAuth { get; set; }
+    public bool MicrosoftPersonalOnly { get; set; }
+    public string MicrosoftUserId { get; set; } = "";
     public string Shared { get; set; } = "";
     public bool SyncCalendar
     {
@@ -127,7 +131,10 @@ public record Account
     public override string ToString() => Address;
 }
 
-public record Credentials(string Password = "", string Refresh = "", string ClientSecret = "", string OutPassword = "");
+public record Credentials(string Password = "", string Refresh = "", string ClientSecret = "", string OutPassword = "")
+{
+    public override string ToString() => nameof(Credentials);
+}
 public record Identity(string Account, string Address, string Name)
 {
     public override string ToString() => Address;

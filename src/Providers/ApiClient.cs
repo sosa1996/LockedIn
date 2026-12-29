@@ -70,6 +70,8 @@ public sealed class ApiClient(Account account, string token, HttpClient? client 
     public string MailRoot => Account.Provider == Provider.Microsoft ? Graph + (string.IsNullOrEmpty(Account.Shared) ? "me/" : "users/" + Network.Escape(Account.Shared) + "/") : Gmail;
     public string CalendarRoot => Account.Provider == Provider.Google ? GoogleCalendar : Graph + "me/";
     readonly HttpClient http = client ?? Network.Client;
+    // Mark only this bearer as unusable. A rejected write must never be replayed.
+    internal volatile bool Rejected;
     internal bool Allowed(Uri u)
     {
         if (u.Scheme != Uri.UriSchemeHttps || !u.IsDefaultPort || u.UserInfo != "" || u.Fragment != "")
@@ -97,6 +99,8 @@ public sealed class ApiClient(Account account, string token, HttpClient? client 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(100));
         using var response = await http.SendAsync(r, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+        if (response.StatusCode == HttpStatusCode.Unauthorized)
+            Rejected = true;
         if (!response.IsSuccessStatusCode)
             throw new ProviderFailure(response.StatusCode, Account.Provider.ToString(), (int)(response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0));
         return await Network.Read(response, max, timeout.Token).ConfigureAwait(false);
@@ -143,13 +147,61 @@ public sealed class ApiClient(Account account, string token, HttpClient? client 
         byte[] bytes = await Request(url, ct, method, content, max, prefer, match).ConfigureAwait(false);
         return bytes.Length == 0 ? default : JsonSerializer.Deserialize<JsonElement>(bytes);
     }
-    public async Task CheckIdentity(CancellationToken ct)
+    public async Task CheckIdentity(CancellationToken ct, string expected = "")
     {
-        var me = await Json(Account.Provider == Provider.Google ? Gmail + "profile" : Graph + "me?$select=mail,userPrincipalName", ct);
-        string[] addresses = [me.Str("emailAddress"), me.Str("mail"), me.Str("userPrincipalName")];
-        if (!addresses.Contains(Account.Email, StringComparer.OrdinalIgnoreCase))
+        bool google = Account.Provider == Provider.Google;
+        var profile = google ? Gmail + "profile" : Graph + "me?$select=id,mail,userPrincipalName,displayName";
+        if (!google && expected.Length > 0)
+            profile += ",proxyAddresses";
+        var me = await Json(profile, ct);
+        string[] addresses = google ? [me.Str("emailAddress")] : [me.Str("mail"), me.Str("userPrincipalName")];
+        // An Outlook sign-in alias may differ from the primary email and UPN. Trust
+        // only SMTP aliases supplied by Graph. Never add them as send-as addresses.
+        bool Matches(string address) => addresses.Contains(address, StringComparer.OrdinalIgnoreCase) ||
+            !google && me.Obj("proxyAddresses") is { ValueKind: JsonValueKind.Array } aliases &&
+            aliases.EnumerateArray().Any(value => value.ValueKind == JsonValueKind.String &&
+                value.GetString() is { } alias && alias.StartsWith("smtp:", StringComparison.OrdinalIgnoreCase) &&
+                alias[5..].Trim().Equals(address, StringComparison.OrdinalIgnoreCase));
+        if (expected.Length > 0 && !Matches(expected))
+            throw new UserProblem(L("You signed in with a different address. Choose the matching account, or clear the email field and select your provider.", "تم تسجيل الدخول بعنوان مختلف. اختر الحساب المطابق أو امسح حقل البريد واختر المزوّد."));
+        if (Account.Email.Length > 0 && !Matches(Account.Email))
             throw new UserProblem(L("The signed-in address does not match. Enter the provider's primary address, then add aliases separately.", "العنوان لا يطابق الحساب. أدخل العنوان الأساسي ثم أضف الأسماء المستعارة بشكل منفصل."));
-        if (Account.Shared.Length > 0)
-            await Json(MailRoot + "mailFolders/inbox?$select=id", ct);
+        var email = addresses.FirstOrDefault(ProviderOptions.AddressValid)
+            ?? throw new UserProblem(L("This sign-in has no mailbox address. Choose another account.", "لا يوجد عنوان بريد لهذا الحساب. اختر حسابًا آخر."));
+
+        if (!google)
+        {
+            // An address can be reassigned. Pin the Graph user ID after verifying the Inbox.
+            // Older profiles without an ID must still match their saved email or UPN first.
+            var user = me.Str("id");
+            if (user.Length is 0 or > 256 || user.Any(c => char.IsWhiteSpace(c) || char.IsControl(c)) ||
+                Account.MicrosoftUserId.Length > 0 && !string.Equals(Account.MicrosoftUserId, user, StringComparison.Ordinal))
+                throw new UserProblem(L("Microsoft couldn't verify the same account. Choose the original Microsoft account.",
+                    "تعذّر على Microsoft التحقق من الحساب نفسه. اختر حساب Microsoft الأصلي."));
+            string inboxId;
+            try { inboxId = (await Json(MailRoot + "mailFolders/inbox?$select=id", ct)).Str("id"); }
+            catch (ProviderFailure ex) when (ex.Status == HttpStatusCode.Forbidden)
+            {
+                throw new UserProblem(Account.Shared.Length > 0
+                    ? L("You need access to this shared mailbox. Ask its owner or your administrator.",
+                        "تحتاج إلى إذن للوصول إلى صندوق البريد المشترك هذا. اطلبه من مالك الصندوق أو المسؤول.")
+                    : L("Microsoft denied mailbox access. For a work or school account, ask your administrator to approve LockedIn.",
+                        "رفضت Microsoft الوصول إلى صندوق البريد. لحساب العمل أو الدراسة، اطلب من المسؤول الموافقة على LockedIn."));
+            }
+            catch (ProviderFailure ex) when (ex.Status == HttpStatusCode.NotFound) { inboxId = ""; }
+            if (string.IsNullOrWhiteSpace(inboxId))
+                throw new UserProblem(Account.Shared.Length > 0
+                    ? L("Microsoft could not open this shared inbox. Check the address and your access.",
+                        "تعذّر على Microsoft فتح صندوق الوارد المشترك. تحقق من العنوان وإذن الوصول.")
+                    : L("Microsoft could not open this inbox. Choose an account with an Outlook.com or Microsoft 365 mailbox.",
+                        "تعذّر على Microsoft فتح صندوق الوارد هذا. اختر حسابًا لديه صندوق بريد Outlook.com أو Microsoft 365."));
+            Account.MicrosoftUserId = user;
+        }
+        if (Account.Email.Length == 0)
+        {
+            Account.Email = email;
+            if (!google)
+                Account.Display = Clean(me.Str("displayName"), 128);
+        }
     }
 }

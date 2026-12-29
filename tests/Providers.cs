@@ -41,11 +41,12 @@ internal static partial class Program
         Check(acct.OutPort == 465 && !acct.OutStartTls && acct.InHost == "imap.mail.yahoo.com", "Yahoo implicit TLS preset");
         var ms = new Account { Email = "ms@example.invalid", Provider = Provider.Microsoft, ClientId = Guid.NewGuid().ToString() };
         var g = new Account { Email = "gmail@example.invalid", Provider = Provider.Google, ClientId = "test.apps.googleusercontent.com" };
+        await OAuthLifecycle(ms, g);
         var api = new ApiClient(ms, "dummy");
         Check(api.Allowed(new Uri(ApiClient.Graph + "me/mailFolders")) && !api.Allowed(new Uri("http://graph.microsoft.com/v1.0/")) &&
             !api.Allowed(new Uri("https://graph.microsoft.com.example.invalid/v1.0/")) && !api.Allowed(new Uri(ApiClient.Gmail)), "Graph tokens never attach to cleartext or other hosts");
         string callback = "GET /?state=expected&code=reply HTTP/1.1\r\nHost: localhost:49152\r\n\r\n";
-        Check(OAuth.Callback(callback, "localhost:49152", "expected") == "reply" && OAuth.Callback(callback, "localhost:49152", "wrong") == null &&
+        Check(OAuth.Callback(callback, "localhost:49152", "expected")?.Code == "reply" && OAuth.Callback(callback, "localhost:49152", "wrong") == null &&
             OAuth.Callback(callback, "localhost:8090", "expected") == null, "OAuth callback state and exact loopback authority");
         bool Invalid(string request) => OAuth.Callback(request, "localhost:49152", "expected") == null;
         Check(Invalid(callback.Replace("code=reply", "code=reply&code=other")) &&
@@ -59,6 +60,10 @@ internal static partial class Program
             ["refresh_token"] = "old"
         }, ct, authHttp);
         Check(auth.Secrets.Refresh == "next" && authHandler.Requests[0].Url.Host == "oauth2.googleapis.com" && authHandler.Requests[0].Content.Contains("client_secret=dummy"), "Google token renewal and rotation against in-memory HTTP handler");
+        var msForm = new Dictionary<string, string> { ["grant_type"] = "refresh_token", ["client_secret"] = "forbidden" };
+        var msGrant = await OAuth.Exchange(ms, new Credentials(ClientSecret: "dummy"), msForm, ct, authHttp);
+        Check(msGrant.Secrets.ClientSecret.Length == 0 && !authHandler.Requests.Last().Content.Contains("client_secret") && !msForm.ContainsKey("client_secret"),
+            "a Google credential cannot enter a Microsoft token request");
         using var db = new Vault(Path.Combine(Root, "fake-api"));
         db.SaveAccount(g, new Credentials(Refresh: "token"));
         db.SaveAccount(ms, new Credentials(Refresh: "token"));
@@ -142,6 +147,7 @@ internal static partial class Program
             if (path.EndsWith("/me"))
                 return ReplyJson(new
                 {
+                    id = "graph-primary",
                     mail = ms.Email
                 });
             if (path.EndsWith("/mailFolders"))
@@ -178,6 +184,42 @@ internal static partial class Program
         using var graphHttp = new HttpClient(graphHandler);
         var ma = new ApiClient(ms, "graph", graphHttp);
         await ma.CheckIdentity(ct);
+        Check(ms.MicrosoftUserId == "graph-primary" && graphHandler.Requests[0].Url.Query.Contains("id,mail,userPrincipalName"),
+            "personal or organizational Microsoft sign-in saves the verified Graph user ID");
+        using (var replaced = new Simulated((_, _) => ReplyJson(new { id = "graph-other", mail = ms.Email })))
+        using (var other = new HttpClient(replaced))
+        {
+            bool blocked = false;
+            try { await new ApiClient(ms, "test", other).CheckIdentity(ct, ms.Email); }
+            catch (UserProblem) { blocked = true; }
+            Check(blocked && replaced.Requests.Count == 1 && ms.MicrosoftUserId == "graph-primary",
+                "reconnect cannot attach a reassigned address to a different Microsoft identity");
+        }
+        using (var primary = new Simulated((req, _) =>
+            req.RequestUri!.AbsolutePath.EndsWith("/me") ? ReplyJson(new
+            {
+                id = "organization-user", mail = "primary@work.invalid", userPrincipalName = "person@tenant.invalid",
+                proxyAddresses = new[] { "SMTP:primary@work.invalid", "smtp:Alias@work.invalid", "SIP:voice@work.invalid" }
+            }) : ReplyJson(new { id = "inbox" })))
+        using (var work = new HttpClient(primary))
+        {
+            foreach (string hint in new[] { "alias@work.invalid", "person@tenant.invalid" })
+            {
+                var identity = new Account { Provider = Provider.Microsoft };
+                await new ApiClient(identity, "test", work).CheckIdentity(ct, hint);
+                Check(identity.Email == "primary@work.invalid" && identity.MicrosoftUserId == "organization-user" &&
+                    identity.Aliases.Length == 0 && primary.Requests[^2].Url.Query.Contains("proxyAddresses"),
+                    "Microsoft " + (hint.StartsWith("alias") ? "SMTP alias" : "work sign-in name") +
+                    " opens the primary mailbox without granting extra send-as addresses");
+            }
+            var rejected = new Account { Provider = Provider.Microsoft };
+            bool refused = false;
+            try { await new ApiClient(rejected, "test", work).CheckIdentity(ct, "voice@work.invalid"); }
+            catch (UserProblem) { refused = true; }
+            Check(refused && rejected.Email == "" && rejected.MicrosoftUserId == "" &&
+                !graphHandler.Requests[0].Url.Query.Contains("proxyAddresses"),
+                "non-mail proxy addresses never match sign-in and provider-first requests omit aliases");
+        }
         var mb = new SyncBatch(db, ms, new Preferences());
         await using var graph = new GraphMail(mb, ma);
         await graph.Pull(ct);
