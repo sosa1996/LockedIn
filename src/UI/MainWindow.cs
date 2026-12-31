@@ -17,6 +17,7 @@ public sealed partial class MainWindow : Window
     internal MainWindow(string directory, bool testing = false)
     {
         TestMode = testing;
+        AnimateMail = !testing;
         vault = new Vault(directory);
         prefs = vault.LoadPreferences();
         accounts = vault.Accounts();

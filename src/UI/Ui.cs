@@ -24,7 +24,7 @@ public static class Ui
         CheckMark = "\uE73E", Cross = "\uE711", SettingsIcon = "\uE713", CalendarIcon = "\uE787", PeopleIcon = "\uE716",
         SendIcon = "\uE724", Attach = "\uE723", FolderIcon = "\uE8B7", FlagIcon = "\uE7C1", PinIcon = "\uE718",
         MailIcon = "\uE715", SyncIcon = "\uE895", SearchIcon = "\uE721", ClockIcon = "\uE823", ArchiveIcon = "\uE7B8",
-        ReplyIcon = "\uE8CA", ReplyAllIcon = "\uE8C2", ForwardIcon = "\uE89C", StarIcon = "\uE734", TasksIcon = "\uE9D5";
+        StarIcon = "\uE734", TasksIcon = "\uE9D5";
     public static readonly FontFamily GlyphFont = new("Segoe MDL2 Assets");
     public static readonly FontFamily UiFont = new("Segoe UI");
     public static bool Dark
@@ -65,19 +65,19 @@ public static class Ui
 #pragma warning restore WPF0001
         var r = app.Resources;
         void Set(string key, string light, string dark) => r[key] = Solid(Dark ? dark : light);
-        Set("Text", "#242424", "#F5F5F5");
-        Set("Muted", "#616161", "#C5C5C5");
+        Set("Text", "#202632", "#F5F7FA");
+        Set("Muted", "#586473", "#C0C8D4");
         Set("Inactive", "#707070", "#A4A4A4");
-        Set("Canvas", "#F5F5F5", "#1F1F1F");
-        Set("Rail", "#EBEBEB", "#171717");
-        Set("Surface", "#FFFFFF", "#292929");
+        Set("Canvas", "#F3F6FA", "#191D23");
+        Set("Rail", "#E9EFF6", "#16191E");
+        Set("Surface", "#FFFFFF", "#242932");
         Set("Hot", "#EBEBEB", "#393939");
-        Set("Stroke", "#E5E5E5", "#414141");
+        Set("Stroke", "#E2E8F0", "#383F4B");
         Set("Border", "#C7C7C7", "#636363");
         Set("Danger", "#B4233D", "#FF919D");
         Set("Success", "#107C41", "#62D6A5");
         Set("Search", "#FFFFFF", "#393939");
-        r["HoverWash"] = Solid(Dark ? MediaColor.FromArgb(30, 255, 255, 255) : MediaColor.FromArgb(20, 0, 0, 0));
+        r["HoverWash"] = Solid(Dark ? MediaColor.FromArgb(19, 255, 255, 255) : MediaColor.FromArgb(12, 28, 64, 116));
         var color = Parse(p.Accent);
         r["Brand"] = Solid(Readable(color, false));
         r["AccentText"] = Solid(Readable(color, Dark));
@@ -117,7 +117,10 @@ public static class Ui
     public static T Hint<T>(this T item, string hint) where T : FrameworkElement
     {
         item.ToolTip = hint;
-        AutomationProperties.SetName(item, hint);
+        // A tooltip can explain a command without replacing the command's
+        // accessible name. Icon-only controls still use the hint as their name.
+        if (string.IsNullOrWhiteSpace(AutomationProperties.GetName(item))) AutomationProperties.SetName(item, hint);
+        else if (AutomationProperties.GetName(item) != hint) AutomationProperties.SetHelpText(item, hint);
         return item;
     }
     public static T Named<T>(this T item, string name) where T : FrameworkElement

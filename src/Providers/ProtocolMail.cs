@@ -116,21 +116,8 @@ public sealed partial class ProtocolMail(SyncBatch batch, Credentials secrets) :
         catch (Exception ex) when (ex is not OutOfMemoryException) { }
         finally { imap.Dispose(); }
     }
-    static async Task<byte[]> Limited(Stream stream, CancellationToken ct)
-    {
-        if (stream.CanSeek && stream.Length > FileSafety.MaxMessage)
-            throw TooLarge();
-        using var sink = new MemoryStream();
-        byte[] buffer = new byte[65536];
-        int n;
-        while ((n = await stream.ReadAsync(buffer, ct)) != 0)
-        {
-            if (n + sink.Length > FileSafety.MaxMessage)
-                throw TooLarge();
-            sink.Write(buffer, 0, n);
-        }
-        return sink.ToArray();
-    }
+    static Task<byte[]> Limited(Stream stream, CancellationToken ct) =>
+        Network.ReadBounded(stream, null, FileSafety.MaxMessage, TooLarge, ct);
     static UserProblem TooLarge() => new(L("Skipped a message larger than 48 MB. It remains on the server.", "تم تخطي رسالة أكبر من ٤٨ ميغابايت. ما زالت على الخادم."));
     async Task Pop(CancellationToken ct)
     {

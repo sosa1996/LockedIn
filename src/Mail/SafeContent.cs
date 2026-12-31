@@ -3,12 +3,24 @@ using AngleSharp.Html.Parser;
 
 namespace LockedIn;
 
-public sealed record SafeNode(string Tag, string Value = "", string Style = "", List<SafeNode>? Children = null);
-public sealed record SafeBody(List<SafeNode> Nodes, string Text, int BlockedImages, int DisabledLinks, bool Truncated);
-
-public static class SafeContent
+public sealed record SafeNode(string Tag, string Value = "", string Style = "", List<SafeNode>? Children = null)
 {
-    const int MaxMarkup = 2_000_000, MaxNodes = 18000;
+    internal MailLayout? Layout { get; init; }
+}
+public sealed record SafeBody(List<SafeNode> Nodes, string Text, int BlockedImages, int DisabledLinks, bool Truncated)
+{
+    // URLs live only in a preview, never in the search index or quoted HTML.
+    internal IReadOnlyList<Uri> Pictures { get; init; } = [];
+    internal IReadOnlyDictionary<string, byte[]>? Embedded { get; init; }
+    internal IReadOnlyDictionary<int, string>? ReferencedParts { get; init; }
+    internal int UnsupportedPictures { get; init; }
+}
+
+public static partial class SafeContent
+{
+    // Small badges in ordinary responsive mail can sit inside fourteen
+    // presentation tables. Keep depth, total nodes and markup independently bounded.
+    const int MaxMarkup = 2_000_000, MaxNodes = 18000, MaxDepth = 64;
     static readonly HashSet<string> Ignore = new(StringComparer.OrdinalIgnoreCase){
         "script","style","noscript","link","base","meta","iframe","frame","embed","object","applet","canvas",
         "form","button","input","textarea","select","option","audio","video","source","svg","math","template","title","head"
@@ -17,13 +29,16 @@ public static class SafeContent
         "p","div","b","strong","i","em","u","s","span","code","pre","blockquote","br","hr","a","li","ol","ul",
         "h1","h2","h3","h4","h5","h6","table","tbody","thead","tfoot","tr","td","th","small","sup","sub"
     };
-    static readonly Regex Hidden = new(@"(?:display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|pt)?\s*(?:;|$))",
-        RegexOptions.IgnoreCase | RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    [GeneratedRegex(@"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse)|opacity\s*:\s*0(?:\.0+)?|max-height\s*:\s*0(?:px|pt)?)(?:\s*!\s*important)?\s*(?:;|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex Hidden { get; }
+    [GeneratedRegex(@"(?:^|;)\s*font-size\s*:\s*0(?:px|pt)?(?:\s*!\s*important)?\s*(?:;|$)", RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)]
+    private static partial Regex ZeroText { get; }
     static readonly Regex Spaces = new(@"[\r\n\t ]+", RegexOptions.NonBacktracking);
-    public static bool Link(string? value, out Uri url)
+    public static bool Link(string? value, out Uri url) => Https(value, out url, 2048);
+    internal static bool Https(string? value, out Uri url, int limit)
     {
         url = null!;
-        if (string.IsNullOrWhiteSpace(value) || value.Length > 2048 || value.Any(c => char.IsControl(c) || IsDirectionControl(c) || c == '\\'))
+        if (string.IsNullOrWhiteSpace(value) || value.Length > limit || value.Any(c => char.IsControl(c) || IsDirectionControl(c) || c == '\\'))
             return false;
         if (!Uri.TryCreate(value.Trim(), UriKind.Absolute, out var u) || u.Scheme != "https" || u.UserInfo.Length != 0 ||
             u.IsLoopback || u.HostNameType != UriHostNameType.Dns || !u.IsDefaultPort || !u.Host.Contains('.'))
@@ -54,12 +69,15 @@ public static class SafeContent
                 : bounded);
         return new([new("#", bounded)], bounded, 0, 0, s.Length > MaxMarkup);
     }
-    public static SafeBody Parse(string? html, string? fallback = null)
+    public static SafeBody Parse(string? html, string? fallback = null) => ParseCore(html, fallback, null);
+    internal static SafeBody ParseMessage(string? html, MimeKit.MimeMessage message, IReadOnlyList<MimeKit.MimeEntity>? parts) =>
+        ParseCore(html, null, message, parts);
+    static SafeBody ParseCore(string? html, string? fallback, MimeKit.MimeMessage? message, IReadOnlyList<MimeKit.MimeEntity>? parts = null)
     {
         if (string.IsNullOrWhiteSpace(html))
-            return Plain(fallback);
+            return Plain(fallback ?? message?.TextBody);
         if (html.Length > MaxMarkup || html.AsSpan().Count('<') > 50000)
-            return Plain(fallback ?? L("This message is too large to display safely. Use View original.", "الرسالة كبيرة جدًا. استخدم عرض الأصل.")) with
+            return Plain(fallback ?? message?.TextBody ?? L("This message is too large to display safely. Use View original.", "الرسالة كبيرة جدًا. استخدم عرض الأصل.")) with
             {
                 Truncated = true
             };
@@ -67,19 +85,39 @@ public static class SafeContent
         var parser = new HtmlParser(new HtmlParserOptions { IsScripting = false });
         using var doc = parser.ParseDocument(html);
         if (doc.Body == null)
-            return Plain(fallback);
+            return Plain(fallback ?? message?.TextBody);
         var text = new StringBuilder();
         int blocked = 0, disabled = 0, count = 0;
+        var media = parts == null ? null : new MailPictures(parts);
+        var rules = parts != null && html.Contains("<style", StringComparison.OrdinalIgnoreCase) ? new MailStyles(doc) : null;
         bool limited = false;
+        static bool HasText(SafeNode n) => n.Tag == "#" ? !string.IsNullOrWhiteSpace(n.Value) :
+            n.Layout?.HasText ?? n.Children?.Any(HasText) == true;
+        static bool HasVisual(SafeNode n) => n.Tag is "picture" or "img" || (n.Layout is { } box
+            ? box.HasGraphics || box.Painted && box.Height > 2 : n.Children?.Any(HasVisual) == true);
+        void FinishLayout(IElement element, string tag, MailLayout box, List<SafeNode> children, string? source, bool eligible)
+        {
+            box.HasText = children.Any(HasText);
+            box.HasGraphics = children.Any(HasVisual);
+            if (!eligible || source is not { Length: > 0 } || media == null) return;
+            // An empty inline wrapper produces no visual in the flow document.
+            // A block or cell can still be a genuine, explicitly sized banner.
+            if (!box.HasText && !box.HasGraphics &&
+                (!(tag is "div" or "p" or "td" or "th" or "body") ||
+                 box.Height <= 2 && !(box.Padding is { } p && p.Top + p.Bottom > 2))) return;
+            if (tag is "hr" or "br" or "ul" or "ol" or "li" or "tbody" or "thead" or "tfoot") return;
+            box.Backdrop = media.Resolve(element, source, true);
+            if (box.Backdrop == null && !RemotePictures.BeaconLike(source)) media.Unsupported++;
+        }
         void Break()
         {
             if (text.Length > 0 && text[^1] != '\n')
                 text.Append('\n');
         }
-        List<SafeNode> Visit(INode parent, int depth, bool pre)
+        List<SafeNode> Visit(INode parent, int depth, bool pre, bool zero = false, bool allowRemote = true)
         {
             List<SafeNode> result = [];
-            if (depth > 42)
+            if (depth > MaxDepth)
             {
                 limited = true;
                 return result;
@@ -93,6 +131,7 @@ public static class SafeContent
                 }
                 if (n is IText leaf)
                 {
+                    if (zero) continue;
                     string v = NormalizeText(leaf.Data, pre);
                     if (v.Length > 0)
                     {
@@ -104,16 +143,59 @@ public static class SafeContent
                 if (n is not IElement el)
                     continue;
                 var tag = el.LocalName.ToLowerInvariant();
-                var style = el.GetAttribute("style") ?? "";
-                if (Ignore.Contains(tag) || el.HasAttribute("hidden") || Hidden.IsMatch(style))
+                if (Ignore.Contains(tag) || el.HasAttribute("hidden")) continue;
+                var inline = el.GetAttribute("style") ?? "";
+                var style = rules?.Resolve(el, inline) ?? inline;
+                if (style.Length > 0 && Hidden.IsMatch(style))
                     continue;
+                bool shaped = style.Length > 0 || el.Attributes.Length != 0;
+                bool eligible = media != null && allowRemote && (!shaped || RemotePictures.Visible(el, style));
+                MailLayout? layout = null;
+                string? backdrop = null;
+                string safeStyle;
+                bool childZero;
+                if (media != null && shaped)
+                {
+                    var info = MailStyles.Read(el, style, zero);
+                    layout = info.Box;
+                    safeStyle = info.Text;
+                    childZero = info.Zero;
+                    backdrop = info.Source;
+                }
+                else
+                {
+                    safeStyle = Typography(style);
+                    childZero = style.Length > 0 && ZeroText.IsMatch(style) || zero && !safeStyle.Contains("font-size:");
+                }
                 if (tag == "img")
                 {
-                    string src = el.GetAttribute("src") ?? "";
-                    if (src.StartsWith("cid:", StringComparison.OrdinalIgnoreCase) && src.Length < 260)
-                        result.Add(new("img", src[4..], Clean(el.GetAttribute("alt"), 120)));
-                    else
+                    var alt = Clean(el.GetAttribute("alt"), 120);
+                    var src = el.GetAttribute("src")?.Trim() ?? "";
+                    if (media == null && MailPictures.Cid(src) is { } id)
+                        result.Add(new("img", id, alt));
+                    else if (media?.Image(el, eligible, layout) is { } picture)
+                    {
+                        result.Add(new(picture.External ? "picture" : "img",
+                            picture.External ? picture.Index.ToString(CultureInfo.InvariantCulture) : picture.Key, alt) { Layout = layout });
+                    }
+                    else if (media != null && alt.Length == 0 && parent is IElement { LocalName: "td", ChildElementCount: 1 } &&
+                        layout is { Width: > 0, Height: > 0 and <= 80 } && (layout.Height > 2 || layout.Width > 2) &&
+                        (RemotePictures.BeaconLike(src) || src.StartsWith("http://", StringComparison.OrdinalIgnoreCase)))
+                    {
+                        // Older presentation tables rely on a stretched transparent
+                        // image to size a cell. Keep only two bounded numbers.
                         blocked++;
+                        result.Add(new("gap") { Layout = new MailLayout { Width = layout.Width, Height = layout.Height } });
+                    }
+                    else
+                    {
+                        blocked++;
+                        if (media != null && eligible && src.Length > 0 && !RemotePictures.BeaconLike(src))
+                        {
+                            media.Unsupported++;
+                            if (alt.Length > 0) result.Add(new("#", "[" + alt + "]"));
+                        }
+                    }
                     continue;
                 }
                 string val = "";
@@ -127,15 +209,17 @@ public static class SafeContent
                         tag = "span";
                     }
                 }
+                if (tag == "center") safeStyle = "text-align:center;" + safeStyle;
+                if (tag is "center" or "section" or "article" or "header" or "footer" or "main" or "figure")
+                    tag = "div";
                 if (!Keep.Contains(tag))
                     tag = "span";
                 bool block = tag is "p" or "div" or "blockquote" or "pre" or "br" or "hr" or "li" or "tr" or "h1" or "h2" or "h3" or "h4" or "h5" or "h6";
                 if (block)
                     Break();
-                var child = Visit(el, depth + 1, pre || tag == "pre");
-                // Preserve only typography from our allowlist. Never carry arbitrary styles into WPF.
-                var safeStyle = Typography(style);
-                result.Add(new(tag, val, safeStyle, child));
+                var child = Visit(el, depth + 1, pre || tag == "pre", childZero, eligible);
+                if (layout != null) FinishLayout(el, tag, layout, child, backdrop, eligible);
+                result.Add(new(tag, val, safeStyle, child) { Layout = layout });
                 if (block)
                     Break();
                 else if (tag is "td" or "th")
@@ -143,11 +227,29 @@ public static class SafeContent
             }
             return result;
         }
-        var nodes = Visit(doc.Body, 0, false);
-        return new(nodes, text.ToString().Trim(), blocked, disabled, limited);
+        List<SafeNode> nodes;
+        if (media != null && (doc.Body.Attributes.Length > 0 || rules != null))
+        {
+            var inline = doc.Body.GetAttribute("style") ?? "";
+            var css = rules?.Resolve(doc.Body, inline) ?? inline;
+            var root = MailStyles.Read(doc.Body, css, false);
+            bool eligible = !doc.Body.HasAttribute("hidden") && (css.Length == 0 || !Hidden.IsMatch(css)) && RemotePictures.Visible(doc.Body, css);
+            nodes = Visit(doc.Body, 0, false, root.Zero, eligible);
+            FinishLayout(doc.Body, "body", root.Box, nodes, root.Source, eligible);
+            if (root.Box.Painted || root.Text != "" || root.Box.Padding.HasValue)
+                nodes = [new("div", Style: root.Text, Children: nodes) { Layout = root.Box }];
+        }
+        else nodes = Visit(doc.Body, 0, false);
+        return new(nodes, text.ToString().Trim(), blocked, disabled, limited)
+        {
+            Pictures = media?.Sources ?? [],
+            ReferencedParts = media?.ReferencedParts,
+            Embedded = media?.Embedded,
+            UnsupportedPictures = media?.Unsupported ?? 0
+        };
     }
     internal static readonly string[] Fonts = ["Segoe UI", "Arial", "Calibri", "Cambria", "Consolas", "Georgia", "Tahoma", "Times New Roman", "Verdana"];
-    internal static string Typography(string css)
+    internal static string Typography(string css, bool reader = false)
     {
         if (css.Length == 0 || css.Length > 3000)
             return "";
@@ -172,11 +274,18 @@ public static class SafeContent
                 case "font-style" when v == "italic":
                     result.Add("font-style:italic");
                     break;
+                case "font-weight" when reader && v is "400" or "500" or "normal" or "600":
+                    result.Add("font-weight:" + v);
+                    break;
                 case "font-weight" when v is "bold" or "600" or "700" or "800" or "900":
                     result.Add("font-weight:bold");
                     break;
                 case "text-decoration" when v is "underline" or "line-through":
+                case "text-decoration" when reader && v == "none":
                     result.Add("text-decoration:" + v);
+                    break;
+                case "line-height" when reader && Regex.IsMatch(v, @"^\d{1,2}(?:\.\d{1,3})?(?:px|pt)?$"):
+                    result.Add("line-height:" + v);
                     break;
                 case "text-align" when v is "center" or "right" or "left":
                     result.Add("text-align:" + v);
@@ -220,26 +329,50 @@ public static class FileSafety
     }
     public static bool ImageType(byte[] data) => data.Length is >= 12 and <= 10000000 &&
         (data.AsSpan().StartsWith(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }) || data.AsSpan().StartsWith(new byte[] { 255, 216, 255 }) ||
-        data.AsSpan().StartsWith("GIF89a"u8) || data.AsSpan().StartsWith("GIF87a"u8));
-    public static BitmapSource? Decode(byte[] data, int width = 1000)
+        data.AsSpan().StartsWith("GIF89a"u8) || data.AsSpan().StartsWith("GIF87a"u8) ||
+        data.Length >= 20 && data.AsSpan().StartsWith("RIFF"u8) && data.AsSpan(8).StartsWith("WEBPVP8"u8));
+    public static BitmapSource? Decode(byte[] data, int width = 1000, bool external = false, int maxPixels = 1_600_000)
     {
-        if (!ImageType(data))
+        if (!ImageType(data) || width < 1 || maxPixels < 1)
             return null;
+        int PreviewWidth(int w, int h)
+        {
+            if (w is < 1 or > 10000 || h is < 1 or > 10000 || (long)w * h > 16_000_000 ||
+                external && (w <= 2 || h <= 2 || (long)w * h > 8_000_000)) return 0;
+            int best = Math.Min(width, Math.Min(w, (int)Math.Sqrt((double)maxPixels * w / h)));
+            while (best > 0 && (long)best * (int)Math.Ceiling((double)best * h / w) > maxPixels) best--;
+            return best;
+        }
         try
         {
+            // WebP is optional in Windows. The bundled Rust path decodes
+            // stills directly and returns only the scaled preview to WPF.
+            if (data.AsSpan().StartsWith("RIFF"u8) && RustCore.Enabled)
+            {
+                var (w, h) = RustCore.WebPSize(data);
+                int target = PreviewWidth(w, h);
+                if (target == 0) return null;
+                int rows = (int)Math.Ceiling((double)target * h / w);
+                var pixels = RustCore.WebPPixels(data, target, rows);
+                if (pixels == null) return null;
+                var result = BitmapSource.Create(target, rows, 96, 96, PixelFormats.Bgra32, null, pixels, target * 4);
+                result.Freeze();
+                return result;
+            }
             using var ms = new MemoryStream(data, false);
             var decoder = BitmapDecoder.Create(ms, BitmapCreateOptions.DelayCreation | BitmapCreateOptions.IgnoreColorProfile, BitmapCacheOption.None);
             var frame = decoder.Frames[0];
-            if (frame.PixelHeight > 10000 || frame.PixelWidth > 10000 || (long)frame.PixelHeight * frame.PixelWidth > 16_000_000)
-                return null;
+            int best = PreviewWidth(frame.PixelWidth, frame.PixelHeight);
+            if (best < 1) return null;
             var bitmap = new BitmapImage();
             ms.Position = 0;
             bitmap.BeginInit();
             bitmap.StreamSource = ms;
             bitmap.CacheOption = BitmapCacheOption.OnLoad;
             bitmap.CreateOptions = BitmapCreateOptions.IgnoreColorProfile;
-            bitmap.DecodePixelWidth = Math.Min(width, frame.PixelWidth);
+            bitmap.DecodePixelWidth = best;
             bitmap.EndInit();
+            if ((long)bitmap.PixelWidth * bitmap.PixelHeight > maxPixels) return null;
             bitmap.Freeze();
             return bitmap;
         }

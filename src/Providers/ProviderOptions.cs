@@ -76,15 +76,18 @@ public static class ProviderOptions
         if (string.IsNullOrWhiteSpace(a.User) || string.IsNullOrWhiteSpace(a.SmtpUser) || connect && string.IsNullOrEmpty(c.Password))
             throw new UserProblem(L("Enter the server username and password.", "أدخل اسم المستخدم وكلمة المرور للخادم."));
     }
+    internal const string GoogleOwnedEvents = "https://www.googleapis.com/auth/calendar.events.owned";
+    internal const string GoogleVacation = "https://www.googleapis.com/auth/gmail.settings.basic";
+
     public static string Scope(Account a)
     {
         if (a.Provider == Provider.Google)
         {
             var list = new List<string> { "https://www.googleapis.com/auth/gmail.modify" };
             if (a.SyncCalendar)
-                list.Add("https://www.googleapis.com/auth/calendar.events");
+                list.Add(GoogleOwnedEvents);
             if (a.VacationPermission)
-                list.Add("https://www.googleapis.com/auth/gmail.settings.basic");
+                list.Add(GoogleVacation);
             return string.Join(" ", list);
         }
         var scopes = new List<string> { "offline_access", "User.Read" };

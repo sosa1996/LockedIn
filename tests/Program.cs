@@ -33,9 +33,87 @@ internal static partial class Program
             var app = new App { TestHost = true };
             app.InitializeComponent();
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            // A background suite uses direct control events and synthetic
+            // input. Don't deliver desktop keystrokes to a test composition.
+            System.Windows.Input.InputManager.Current.PreProcessInput += (_, e) =>
+            {
+                if (e.StagingItem.Input is System.Windows.Input.KeyEventArgs or System.Windows.Input.TextCompositionEventArgs)
+                    e.Cancel();
+            };
             Ui.ApplyTheme(new Preferences { Theme = Theme.Light, Arabic = false });
             bool fallback = managed || args.Contains("--expect-fallback");
             Check(RustCore.Enabled != fallback, fallback ? "Managed fallback active" : "Verified Rust library loaded and ABI matched");
+            if (args.Contains("--favorites"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                FavoritesTests();
+                Check(offline.Attempts == 0, "renaming Favorites is local and leaves every provider untouched");
+                return 0;
+            }
+            if (args.Contains("--reader-stress"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                ReadTimerChecks();
+                NewsletterTests(stress: true);
+                Check(offline.Attempts == 0, "read timing and repeated newsletter navigation stay offline");
+                return 0;
+            }
+            if (args.Contains("--action-layout"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                ActionLayoutTests();
+                Check(offline.Attempts == 0, "inline actions and spacing tests use no real network");
+                return 0;
+            }
+            if (args.Contains("--reader-controls"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                ReaderControls(args.Contains("--stress-cards"));
+                Check(offline.Attempts == 0, "profiles and message actions stay offline");
+                return 0;
+            }
+            if (args.Contains("--reader-layout"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                ReaderLayoutTests();
+                ReadTimerChecks();
+                Check(offline.Attempts == 0, "header selection, color modes, compact rows and read timing stay offline");
+                return 0;
+            }
+            if (args.Contains("--newsletter"))
+            {
+                using var offline = new OfflineTraffic();
+                System.Threading.SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                NewsletterTests();
+                Check(offline.Attempts == 0, "newsletter preview uses only the synthetic image host");
+                return 0;
+            }
+            if (args is ["--check-published-icon", var publicIcon])
+            {
+                CheckPublishedIcon(publicIcon);
+                return 0;
+            }
+            if (args.Contains("--profile-inbox") || args.Contains("--profile-idle") || args.Contains("--profile-pictures") || args.Contains("--profile-newsletter"))
+            {
+                using var offline = new OfflineTraffic();
+                bool extended = args.Contains("--extended-idle");
+                ProfileInbox(args.Contains("--profile-idle"), extended || args.Contains("--real-delay"), args.Contains("--profile-pictures"),
+                    args.Contains("--profile-newsletter"), extended || args.Contains("--focus-cycle"), extended);
+                Check(offline.Attempts == 0, "synthetic inbox profiling stays offline");
+                return 0;
+            }
+            if (args.Contains("--profile-layout"))
+            {
+                using var offline = new OfflineTraffic();
+                ProfileLayout();
+                Check(offline.Attempts == 0, "mail layout measurement uses no network");
+                return 0;
+            }
             if (args.Contains("--profile-mail"))
             {
                 ProfileMail();
@@ -53,6 +131,7 @@ internal static partial class Program
             using (var probes = new OfflineTraffic())
             {
                 MailTests();
+                InboxDataChecks();
                 Check(probes.Attempts == 0, "MIME and remote image tests made no managed DNS or socket connection attempts");
             }
             ImportTests();

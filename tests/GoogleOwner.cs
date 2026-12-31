@@ -65,7 +65,7 @@ internal static partial class Program
             safe &= !url.Contains(secret) && !url.Contains("client_secret") && request.Scheme == "https" && request.IsDefaultPort;
             if (request.Host == "console.cloud.google.com")
             {
-                opened = request.AbsolutePath == "/auth/clients" &&
+                opened = request.AbsolutePath == "/auth/clients/" + registration.Id &&
                     HttpUtility.ParseQueryString(request.Query)["project"] == registration.Id.Split('-')[0];
                 return;
             }
@@ -177,10 +177,22 @@ internal static partial class Program
         {
             // Independent setup can run before the user opens any mail.
             var prepareDir = Path.Combine(Root, "prepared");
+            var microsoftClient = DesktopClient.Bundled(Provider.Microsoft);
+            var prior = new Account
+            {
+                Provider = Provider.Microsoft, Email = "existing-ms@example.invalid",
+                MicrosoftUserId = "existing-synthetic-id", ClientId = microsoftClient?.Id ?? Guid.NewGuid().ToString("D"),
+                SyncCalendar = true
+            };
+            var priorGrant = new Credentials(Refresh: "test-microsoft-refresh");
             using (var clean = new Vault(prepareDir, setupOnly: true))
             {
                 clean.Save(new Preferences { Arabic = false, Offline = false, Theme = Theme.Light });
-                var canceled = Invisible(MainWindow.PrepareGoogleDialog(clean));
+                opened = false;
+                var canceled = Invisible(MainWindow.PrepareGoogleDialog(clean, Visit));
+                Check(!opened, "one-time Google setup does not automatically open a browser");
+                Controls<Button>(canceled.Body).Single(x => x.Name == "OpenOwnerGoogle").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                Check(opened && safe, "owner link opens only the correct Google desktop registration without a credential");
                 var inputBox = Controls<PasswordBox>(canceled.Body).Single();
                 inputBox.Password = secret;
                 canceled.Close();
@@ -215,9 +227,16 @@ internal static partial class Program
                 Check(!DesktopClient.HasGoogleSetup(clean) && DesktopClient.PreparedGoogle(clean) == null,
                     "unused Google setup can be removed before the first login");
                 (registration with { Secret = secret }).PrepareGoogle(clean);
+                clean.SaveAccount(prior, priorGrant);
+                var userPrefs = clean.LoadPreferences();
+                userPrefs.DefaultAccount = prior.Id;
+                clean.Save(userPrefs);
             }
             var app = Invisible(new MainWindow(prepareDir, true));
             Await(app.CurrentQuery);
+            bool PriorIntact() => app.vault.Accounts().Single(x => x.Id == prior.Id) is { SyncCalendar: true } old &&
+                old.MicrosoftUserId == prior.MicrosoftUserId && old.ClientId == prior.ClientId &&
+                app.vault.Secrets(prior.Id) == priorGrant && app.vault.LoadPreferences().DefaultAccount == prior.Id;
             bool Normal(string stage)
             {
                 phase = stage;
@@ -230,6 +249,12 @@ internal static partial class Program
                 {
                     safe &= !Controls<PasswordBox>(form.Body).Any() &&
                         Controls<TextBox>(form.Body).All(t => t.Name == "EmailAddress" && t.Text == "");
+                    safe &= Controls<CheckBox>(form.Body).Single(t => t.Name == "SignInCalendar").IsChecked == false;
+                    if (stage == "deny" && microsoftClient != null)
+                    {
+                        safe &= Controls<Button>(form.Body).Any(b => b.Name == "MicrosoftSignIn" && b.IsVisible);
+                        Capture((FrameworkElement)form.Content, "microsoft-google-sign-in");
+                    }
                     Controls<Button>(form.Body).Single(b => b.Name == "GoogleSignIn")
                         .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 };
@@ -249,23 +274,33 @@ internal static partial class Program
                 using var done = reply.Result;
                 return safe && done.IsSuccessStatusCode == connected && connected == (stage == "verified");
             }
-            Check(Normal("deny") && app.vault.Accounts().Count == 0 && DesktopClient.HasGoogleSetup(app.vault) &&
-                app.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind='credential'") == 0,
-                "canceling ordinary sign-in leaves the original protected configuration and no new copy");
+            Check(Normal("deny") && app.vault.Accounts().Count == 1 && DesktopClient.HasGoogleSetup(app.vault) &&
+                app.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind='credential'") == 1 && PriorIntact(),
+                "declined Google sign-in preserves Microsoft and keeps the protected setup for retry");
             app.vault.Run("CREATE TEMP TRIGGER reject_test_account BEFORE INSERT ON kv WHEN new.kind='account' BEGIN SELECT RAISE(ABORT,'test-only'); END;");
-            Check(Normal("save-failed") && DesktopClient.PreparedGoogle(app.vault)?.Secret == secret && app.vault.Accounts().Count == 0,
+            Check(Normal("save-failed") && DesktopClient.PreparedGoogle(app.vault)?.Secret == secret && app.vault.Accounts().Count == 1 && PriorIntact(),
                 "failed mailbox commit rolls back credential transfer and the browser never reports success");
             app.vault.Run("DROP TRIGGER reject_test_account");
-            Check(Normal("verified") && app.vault.Accounts().Single().PersonalOAuth && app.folder == Folders.Inbox &&
+            Check(Normal("verified") && app.vault.Accounts().Single(x => x.Provider == Provider.Google).PersonalOAuth &&
+                app.folder == Folders.Inbox && app.account != prior.Id && PriorIntact() &&
                 app.vault.Secrets(app.account).ClientSecret == secret && !DesktopClient.HasGoogleSetup(app.vault) &&
                 DesktopClient.Local(app.vault, Provider.Google) == null && DesktopClient.Find(app.vault, Provider.Google) == null,
                 "one Google button returns to the Inbox and atomically removes the one-time setup value");
             var connectedId = app.account;
+            bool alreadyLinked = false;
+            try { DesktopClient.Require(app.vault, Provider.Google); }
+            catch (UserProblem problem) { alreadyLinked = problem.Message.Contains("already connected"); }
+            Check(alreadyLinked, "a second Gmail login cannot reuse the first mailbox's private credential");
+            var linkedPicker = Invisible(app.CreateAccountDialog(app, null));
+            Check(!Controls<Button>(linkedPicker.Body).Any(b => b.Name == "GoogleSignIn") &&
+                !Controls<PasswordBox>(linkedPicker.Body).Any(),
+                "the picker never invites users to reuse a mailbox-only Google credential");
+            linkedPicker.Close();
             app.vault.RemoveAccount(connectedId);
             Check(!app.vault.HasAccount(connectedId) && !DesktopClient.HasGoogleSetup(app.vault) &&
-                app.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind IN ('credential','oauth-client')") == 0 &&
+                app.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind IN ('credential','oauth-client')") == 1 && PriorIntact() &&
                 Directory.EnumerateFiles(prepareDir).All(f => Path.GetFileName(f) is "mail.db" or "profile.key"),
-                "disconnect after one-click sign-in leaves no Google credential or extra setup file");
+                "disconnect removes the Google credential and leaves the original Microsoft account, token and default unchanged");
             app.Close();
             Pump();
         }

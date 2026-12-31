@@ -127,6 +127,95 @@
           </Setter.Value>
         </Setter>
       </Style>
+      <ControlTemplate x:Key="ReaderAddress" TargetType="TextBox">
+        <Border Background="Transparent">
+          <ScrollViewer x:Name="PART_ContentHost" Focusable="False"
+                        Background="Transparent" Padding="0" BorderThickness="0"/>
+        </Border>
+      </ControlTemplate>
+      <ControlTemplate x:Key="ReaderAction" TargetType="Button">
+        <ContentPresenter x:Name="label" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="label" Property="Opacity" Value=".88"/></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="label" Property="Opacity" Value=".72"/></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+      <!-- The reading surface stays still on hover. Only links and buttons react. -->
+      <ControlTemplate x:Key="MessageBodyChrome" TargetType="RichTextBox">
+        <Border Background="{TemplateBinding Background}">
+          <ScrollViewer x:Name="PART_ContentHost" Focusable="False" Background="Transparent"
+                        BorderThickness="0" Padding="0" HorizontalScrollBarVisibility="Disabled"
+                        VerticalScrollBarVisibility="Auto" />
+        </Border>
+      </ControlTemplate>
+      <Style x:Key="InboxCheck" TargetType="CheckBox">
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="CheckBox">
+              <Grid Background="Transparent">
+                <Border x:Name="wash" Width="30" Height="30" CornerRadius="6" Background="Transparent"/>
+                <Border x:Name="box" Width="17" Height="17" CornerRadius="4"
+                        BorderThickness="1.3" BorderBrush="{DynamicResource Muted}" Background="{DynamicResource Surface}">
+                  <Grid FlowDirection="LeftToRight">
+                    <Path x:Name="mark" Data="M 1,5 L 4,8 L 10,1" Stroke="White" StrokeThickness="1.9"
+                          StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="Collapsed"/>
+                    <Border x:Name="dash" Background="White" Width="9" Height="2" CornerRadius="1" Visibility="Collapsed"/>
+                  </Grid>
+                </Border>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <Trigger Property="IsMouseOver" Value="True">
+                  <Setter TargetName="wash" Property="Background" Value="{DynamicResource Tint}"/>
+                  <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Brand}"/>
+                </Trigger>
+                <Trigger Property="IsKeyboardFocused" Value="True">
+                  <Setter TargetName="wash" Property="Background" Value="{DynamicResource Selected}"/>
+                </Trigger>
+                <Trigger Property="IsChecked" Value="True">
+                  <Setter TargetName="box" Property="Background" Value="{DynamicResource Brand}"/>
+                  <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Brand}"/>
+                  <Setter TargetName="mark" Property="Visibility" Value="Visible"/>
+                </Trigger>
+                <Trigger Property="IsChecked" Value="{x:Null}">
+                  <Setter TargetName="box" Property="Background" Value="{DynamicResource Brand}"/>
+                  <Setter TargetName="box" Property="BorderBrush" Value="{DynamicResource Brand}"/>
+                  <Setter TargetName="dash" Property="Visibility" Value="Visible"/>
+                </Trigger>
+                <Trigger Property="IsEnabled" Value="False"><Setter TargetName="box" Property="Opacity" Value=".4"/></Trigger>
+                <Trigger Property="IsPressed" Value="True"><Setter TargetName="box" Property="Opacity" Value=".72"/></Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
+      <Style x:Key="InboxItem" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+        <Setter Property="Template">
+          <Setter.Value>
+            <ControlTemplate TargetType="ListBoxItem">
+              <Grid Background="Transparent">
+                <Border x:Name="back" Margin="2,1" CornerRadius="6" Background="Transparent"/>
+                <ContentPresenter Margin="3,0" HorizontalAlignment="Stretch" VerticalAlignment="Center"/>
+                <Border x:Name="indicator" IsHitTestVisible="False" Width="3" HorizontalAlignment="Left"
+                        Margin="2,10,0,10" CornerRadius="2" Background="{DynamicResource AccentText}" Visibility="Collapsed"/>
+              </Grid>
+              <ControlTemplate.Triggers>
+                <MultiTrigger>
+                  <MultiTrigger.Conditions>
+                    <Condition Property="IsMouseOver" Value="True"/>
+                    <Condition Property="IsSelected" Value="False"/>
+                  </MultiTrigger.Conditions>
+                  <Setter TargetName="back" Property="Background" Value="{DynamicResource HoverWash}"/>
+                </MultiTrigger>
+                <Trigger Property="IsSelected" Value="True">
+                  <Setter TargetName="back" Property="Background" Value="{DynamicResource Tint}"/>
+                  <Setter TargetName="indicator" Property="Visibility" Value="Visible"/>
+                </Trigger>
+              </ControlTemplate.Triggers>
+            </ControlTemplate>
+          </Setter.Value>
+        </Setter>
+      </Style>
       <DataTemplate x:Key="ContactRow" DataType="{x:Type local:Person}">
         <Grid Margin="7,9">
           <Grid.ColumnDefinitions><ColumnDefinition Width="48"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -141,14 +230,14 @@
         </Grid>
       </DataTemplate>
       <DataTemplate x:Key="MailRow" DataType="{x:Type local:Letter}">
-        <Border BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,0,1" ToolTip="{Binding Info}">
+        <Border BorderBrush="{DynamicResource Stroke}" BorderThickness="0,0,0,1">
           <Grid MinHeight="{DynamicResource RowHeight}">
             <Border x:Name="UnreadBar" Width="3" Background="{DynamicResource Brand}" HorizontalAlignment="Left" Margin="0,8" CornerRadius="2" Visibility="Collapsed"/>
             <Grid Margin="{DynamicResource RowPadding}">
               <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
               <Grid x:Name="person" Width="36" Height="36" Margin="0,3,12,0" VerticalAlignment="Top" Visibility="{DynamicResource ShowAvatar}">
-                <Ellipse Fill="{Binding Avatar}"/>
-                <TextBlock Text="{Binding Initials}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
+                <Ellipse x:Name="circle" Fill="{Binding Avatar}"/>
+                <TextBlock x:Name="initials" Text="{Binding Initials}" Foreground="White" HorizontalAlignment="Center" VerticalAlignment="Center" FontSize="13" FontWeight="SemiBold"/>
               </Grid>
               <StackPanel Grid.Column="1" VerticalAlignment="Center">
                 <DockPanel>
@@ -165,7 +254,7 @@
                   <TextBlock x:Name="subject" Text="{Binding Line2}" FontSize="14" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Text}"/>
                 </DockPanel>
                 <DockPanel>
-                  <TextBlock Text="{Binding Category}" Margin="0,0,5,0" MaxWidth="100" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{Binding Category, Converter={x:Static local:CategoryColor.Instance}}" FontWeight="SemiBold" DockPanel.Dock="Right"/>
+                  <TextBlock Text="{Binding Category}" Margin="7,0,3,0" MaxWidth="100" TextTrimming="CharacterEllipsis" FontSize="12" Foreground="{Binding Category, Converter={x:Static local:CategoryColor.Instance}}" FontWeight="SemiBold" DockPanel.Dock="Right"/>
                   <TextBlock Text="{Binding Line3}" FontSize="13" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource Muted}" Visibility="{DynamicResource ShowPreview}"/>
                 </DockPanel>
               </StackPanel>
@@ -180,6 +269,19 @@
             <Setter TargetName="time" Property="Foreground" Value="{DynamicResource AccentText}"/>
             <Setter TargetName="UnreadBar" Property="Visibility" Value="Visible"/>
           </DataTrigger>
+          <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+            <Setter TargetName="UnreadBar" Property="Visibility" Value="Collapsed"/>
+          </DataTrigger>
+          <MultiDataTrigger>
+            <MultiDataTrigger.Conditions>
+              <Condition Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"/>
+              <Condition Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ListBox}}" Value="True"/>
+            </MultiDataTrigger.Conditions>
+            <Setter TargetName="circle" Property="Fill" Value="{DynamicResource Brand}"/>
+            <Setter TargetName="initials" Property="FontFamily" Value="Segoe MDL2 Assets"/>
+            <Setter TargetName="initials" Property="Text" Value="&#xE73E;"/>
+            <Setter TargetName="initials" Property="FontSize" Value="16"/>
+          </MultiDataTrigger>
         </DataTemplate.Triggers>
       </DataTemplate>
     </ResourceDictionary>

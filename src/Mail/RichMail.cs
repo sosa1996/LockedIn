@@ -40,7 +40,13 @@ public static class RichMail
         }
         return Direction;
     }
-    public static FlowDocument Render(Window owner, SafeBody body, IReadOnlyCollection<FilePart> parts, string font = "Segoe UI", double size = 15, bool editor = false)
+    public static FlowDocument Render(Window owner, SafeBody body, IReadOnlyCollection<FilePart> parts, string font = "Segoe UI", double size = 15, bool editor = false) =>
+        Build(owner, body, parts, font, size, editor, null);
+
+    internal static FlowDocument Reader(Window owner, SafeBody body, ReaderGraphics graphics) =>
+        Build(owner, body, [], "Segoe UI", 15, false, graphics);
+
+    static FlowDocument Build(Window owner, SafeBody body, IReadOnlyCollection<FilePart> parts, string font, double size, bool editor, ReaderGraphics? graphics)
     {
         var doc = new FlowDocument
         {
@@ -98,8 +104,74 @@ public static class RichMail
             }
             return doc;
         }
-        void AddInline(InlineCollection lines, SafeNode n, bool inLink = false)
+        void AddInline(InlineCollection lines, SafeNode n, MailArea area, bool inLink = false)
         {
+            if (graphics != null && n is { Tag: "label", Layout: { } box, Children: { Count: > 0 } label })
+            {
+                var text = new TextBlock { FontFamily = UiFont, FontSize = 14, TextWrapping = TextWrapping.Wrap,
+                    TextAlignment = TextAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
+                bool accent = n.Value.Length > 0;
+                var paper = box.Gradient is { } blend ? Blend(Parse(blend.From), Parse(blend.To), .5) :
+                    box.Fill == null ? (MediaColor?)null : Parse(box.Fill);
+                bool neutral = box.Gradient == null && paper.HasValue && ReaderGraphics.Paper(paper.Value);
+                bool dim = paper is { } fill ? neutral || .2126 * fill.ScR + .7152 * fill.ScG + .0722 * fill.ScB < .18 : area.Dark;
+                var inner = area with { Dark = dim, Adapted = neutral || !paper.HasValue && area.Adapted };
+                var border = new Border
+                {
+                    Child = text, CornerRadius = new CornerRadius(box.Radius), Padding = box.Padding ?? default,
+                    BorderThickness = new Thickness(box.Outline), SnapsToDevicePixels = true
+                };
+                graphics.SizeLabel(border, box, area);
+                void Colors(bool original)
+                {
+                    bool dark = inner.Adapted ? !original : dim;
+                    border.Background = box.Gradient is { } gradient
+                        ? new LinearGradientBrush(Parse(gradient.From), Parse(gradient.To), gradient.Angle)
+                        : paper is { } bg ? Solid(neutral && !original ? ReaderGraphics.Shade(bg) : bg) : Brushes.Transparent;
+                    text.Foreground = dark ? Brushes.White : Solid("#202632");
+                    if (box.Outline > 0)
+                        border.BorderBrush = box.Stroke == null ? text.Foreground :
+                            Solid(dark && !box.Painted ? Readable(Parse(box.Stroke), true) : Parse(box.Stroke));
+                }
+                if (inner.Adapted) graphics.ColorsFor(Colors);
+                else Colors(false);
+                double line = 0;
+                string title = "";
+                foreach (var itemPart in label)
+                {
+                    if (itemPart.Tag is "picture" or "img")
+                    {
+                        AddInline(text.Inlines, itemPart, inner);
+                        text.Inlines.Add(new Run(" "));
+                        continue;
+                    }
+                    title += itemPart.Value;
+                    var caption = new Run(itemPart.Value);
+                    text.Inlines.Add(caption);
+                    var tokens = itemPart.Style.Length > 0 ? n.Style + ";" + itemPart.Style : n.Style;
+                    ApplyStyle(caption, tokens, inner, graphics);
+                    var leading = tokens.Split(';').LastOrDefault(part => part.StartsWith("line-height:", StringComparison.Ordinal));
+                    if (leading != null) line = Math.Max(line, LineSize(leading[12..], caption.FontSize));
+                }
+                // A tall line box is often the entire height of a rounded
+                // link. Center its text without multiplying wrapped lines.
+                border.MinHeight = Math.Min(144, Math.Max(box.Height, line + border.Padding.Top + border.Padding.Bottom));
+                FrameworkElement item = border;
+                if (accent && !inLink && SafeContent.Link(n.Value, out var target))
+                {
+                    var button = new Button
+                    {
+                        Template = (ControlTemplate)owner.FindResource("ReaderAction"),
+                        Content = border, Padding = default, MinHeight = 0, BorderThickness = default,
+                        Cursor = Cursors.Hand, ToolTip = target.AbsoluteUri
+                    }.Named(title.Trim());
+                    button.Click += (_, e) => { e.Handled = true; OpenLink(owner, target); };
+                    item = button;
+                }
+                item.Margin = box.Margin;
+                lines.Add(new InlineUIContainer(item) { BaselineAlignment = BaselineAlignment.Center });
+                return;
+            }
             if (n.Tag == "#")
             {
                 lines.Add(new Run(n.Value));
@@ -110,8 +182,20 @@ public static class RichMail
                 lines.Add(new LineBreak());
                 return;
             }
+            if (n.Tag == "picture")
+            {
+                if (editor || graphics == null || !int.TryParse(n.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int i)
+                    || i < 0 || i >= body.Pictures.Count) return;
+                lines.Add(graphics.Inline(n, new(i, ""), area));
+                return;
+            }
             if (n.Tag == "img")
             {
+                if (graphics != null)
+                {
+                    lines.Add(graphics.Inline(n, new(-1, n.Value), area));
+                    return;
+                }
                 if (++images > 16 || !map.TryGetValue(n.Value, out var file))
                     return;
                 if (!imageCache.TryGetValue(file.ContentId, out var source))
@@ -143,23 +227,29 @@ public static class RichMail
                 span.BaselineAlignment = BaselineAlignment.Superscript;
             if (n.Tag == "sub")
                 span.BaselineAlignment = BaselineAlignment.Subscript;
-            ApplyStyle(span, n.Style);
+            if (graphics != null) area = graphics.Paint(span, n.Layout, area);
+            if (span is Hyperlink && area.Dark != Dark)
+                span.Foreground = area.Dark ? Solid("#9BD3FF") : Solid("#0F62A7");
+            ApplyStyle(span, n.Style, area, graphics);
             foreach (var child in n.Children ?? [])
             {
                 if (IsBlock(child.Tag) && span.Inlines.Count > 0)
                     span.Inlines.Add(new LineBreak());
-                AddInline(span.Inlines, child, inLink || span is Hyperlink);
+                AddInline(span.Inlines, child, area, inLink || span is Hyperlink);
             }
             if (span.Inlines.Count > 0)
                 lines.Add(span);
         }
-        void Blocks(BlockCollection dest, List<SafeNode> nodes, string kind = "div", string style = "")
+        static bool MediaOnly(SafeNode n) => n.Tag is "picture" or "img" ||
+            (n.Tag == "#" ? string.IsNullOrWhiteSpace(n.Value) :
+            n.Tag is "span" or "a" or "b" or "strong" && n.Children is { Count: > 0 } children && children.All(MediaOnly));
+        void Blocks(BlockCollection dest, List<SafeNode> nodes, MailArea area, string kind = "div", string style = "")
         {
+            bool mediaRow = graphics != null && nodes.Count > 0 && nodes.All(MediaOnly);
             Paragraph? p = null;
             void NewParagraph()
             {
-                p = Para("", editor ? 4 : 9);
-                ApplyStyle(p, style);
+                p = Para("", area.Table || mediaRow ? 0 : editor ? 4 : 9);
                 if (kind is "h1" or "h2" or "h3" or "h4" or "h5" or "h6")
                 {
                     p.FontSize = kind switch
@@ -170,6 +260,10 @@ public static class RichMail
                     };
                     p.FontWeight = FontWeights.SemiBold;
                 }
+                ApplyStyle(p, style, area, graphics);
+                if (graphics != null && nodes.Count == 1 && nodes[0] is { Tag: "label", Layout.Align: { } alignment })
+                    p.TextAlignment = alignment switch { "center" => TextAlignment.Center, "right" => TextAlignment.Right, _ => TextAlignment.Left };
+                if (mediaRow || nodes.Count == 0 && area.Table) p.FontSize = 1;
                 if (kind == "pre")
                     p.FontFamily = new FontFamily("Consolas");
                 if (kind == "blockquote")
@@ -185,34 +279,70 @@ public static class RichMail
                 NewParagraph();
             foreach (var n in nodes)
             {
-                if (n.Tag == "#" && string.IsNullOrWhiteSpace(n.Value) && p == null)
+                if (n.Tag == "#" && string.IsNullOrWhiteSpace(n.Value) && (p == null || mediaRow))
                     continue;
                 if (!IsBlock(n.Tag))
                 {
                     if (p == null)
                         NewParagraph();
-                    AddInline(p!.Inlines, n);
+                    AddInline(p!.Inlines, n, area);
                     continue;
                 }
                 p = null;
                 switch (n.Tag)
                 {
                     case "hr":
-                        dest.Add(new Paragraph { BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = B("Stroke"), Margin = new Thickness(0, 5, 0, 6), FontSize = 2 });
+                        dest.Add(new Paragraph
+                        {
+                            BorderThickness = new Thickness(0, 1, 0, 0), BorderBrush = B("Border"),
+                            Margin = graphics != null && n.Layout is { } rule && rule.Margin != default
+                                ? rule.Margin : new Thickness(0, 5, 0, 6), FontSize = 2
+                        });
                         break;
                     case "table":
-                        var table = new Table { CellSpacing = 0, Margin = new Thickness(0, 5, 0, 9) };
+                        var table = new Table { CellSpacing = 0, Margin = graphics == null ? new Thickness(0, 5, 0, 9) : n.Layout?.Margin ?? default };
+                        var tableArea = area;
+                        if (graphics != null)
+                        {
+                            tableArea = graphics.Paint(table, n.Layout, area.Inside(table.Margin));
+                            if (area.Share >= .99) graphics.TemplateWidth(n.Layout?.Width ?? 0, tableArea.Gutter);
+                            table.TextAlignment = doc.FlowDirection == FlowDirection.RightToLeft ? TextAlignment.Right : TextAlignment.Left;
+                            ApplyStyle(table, n.Style, tableArea, graphics);
+                        }
                         var group = new TableRowGroup();
                         table.RowGroups.Add(group);
-                        foreach (var row in (n.Children ?? []).SelectMany(x => x.Tag == "tr" ? new[] { x } : x.Children?.AsEnumerable() ?? []).Where(x => x.Tag == "tr").Take(80))
+                        var rows = ReaderLayout.Rows(n).ToArray();
+                        var cells = rows.Select(ReaderLayout.Cells).ToArray();
+                        var plan = graphics == null ? null : new ReaderLayout.Columns(table, cells, n.Layout?.CellPadding ?? 0);
+                        for (int r = 0; r < rows.Length; ++r)
                         {
+                            var row = rows[r];
                             var tr = new TableRow();
-                            foreach (var cell in (row.Children ?? []).Where(x => x.Tag is "td" or "th").Take(16))
+                            var rowArea = graphics?.Paint(tr, row.Layout, tableArea) ?? tableArea;
+                            if (graphics != null) ApplyStyle(tr, row.Style, rowArea, graphics);
+                            int position = 0;
+                            foreach (var cell in cells[r])
                             {
-                                var td = NewCell();
-                                Blocks(td.Blocks, cell.Children ?? [], "p", cell.Style);
+                                var td = graphics == null ? NewCell() : new TableCell();
+                                var cellArea = rowArea;
+                                if (graphics != null)
+                                {
+                                    td.ColumnSpan = cell.Layout?.Span ?? 1;
+                                    var padding = ReaderGraphics.Insets(cell.Layout, n.Layout?.CellPadding ?? 0,
+                                        cell.Children?.Any(x => x.Tag != "#" || !string.IsNullOrWhiteSpace(x.Value)) == true);
+                                    td.Padding = padding;
+                                    if (n.Layout?.Border is > 0 and var border)
+                                    {
+                                        td.BorderBrush = B("Border");
+                                        td.BorderThickness = new Thickness(border);
+                                    }
+                                    cellArea = graphics.Paint(td, cell.Layout, plan!.Area(rowArea, position, td.ColumnSpan).Inside(padding));
+                                    position += td.ColumnSpan;
+                                    ApplyStyle(td, cell.Style, cellArea, graphics);
+                                }
+                                Blocks(td.Blocks, cell.Children ?? [], cellArea, "p", cell.Style);
                                 if (td.Blocks.Count == 0)
-                                    td.Blocks.Add(Para(""));
+                                    td.Blocks.Add(graphics == null ? Para("") : new Paragraph { Margin = new Thickness(), FontSize = 1 });
                                 if (cell.Tag == "th")
                                     td.FontWeight = FontWeights.SemiBold;
                                 tr.Cells.Add(td);
@@ -229,7 +359,7 @@ public static class RichMail
                         foreach (var child in (n.Children ?? []).Where(x => x.Tag == "li"))
                         {
                             var li = new ListItem();
-                            Blocks(li.Blocks, child.Children ?? [], "p", child.Style);
+                            Blocks(li.Blocks, child.Children ?? [], area, "p", child.Style);
                             if (li.Blocks.Count > 0)
                                 list.ListItems.Add(li);
                         }
@@ -237,18 +367,39 @@ public static class RichMail
                             dest.Add(list);
                         break;
                     default:
-                        Blocks(dest, n.Children ?? [], n.Tag, n.Style);
+                        if (graphics != null && n.Layout is { } box && (box.Painted || box.Padding != null || box.Margin != default || n.Style.Length > 0))
+                        {
+                            var padding = ReaderGraphics.Insets(box, 0, n.Children?.Count > 0);
+                            var section = new Section { Margin = box.Margin, Padding = padding };
+                            var nested = graphics.Paint(section, box, area.Inside(padding).Inside(box.Margin));
+                            ApplyStyle(section, n.Style, nested, graphics);
+                            Blocks(section.Blocks, n.Children ?? [], nested, n.Tag, n.Style);
+                            if (section.Blocks.Count == 0 && box.Painted)
+                                section.Blocks.Add(new Paragraph { Margin = new Thickness(), FontSize = 1 });
+                            if (section.Blocks.Count > 0) dest.Add(section);
+                        }
+                        else Blocks(dest, n.Children ?? [], area, n.Tag, n.Style);
                         break;
                 }
             }
         }
-        Blocks(doc.Blocks, body.Nodes);
+        Blocks(doc.Blocks, graphics == null ? body.Nodes : ReaderLayout.Prepare(body.Nodes), new MailArea(1, 0, Dark));
         if (doc.Blocks.Count == 0)
             doc.Blocks.Add(Para(body.Text));
         return doc;
     }
-    static void ApplyStyle(TextElement el, string style)
+    static double LineSize(string value, double font)
     {
+        bool points = value.EndsWith("pt", StringComparison.Ordinal);
+        bool units = points || value.EndsWith("px", StringComparison.Ordinal);
+        return double.TryParse(units ? value[..^2] : value, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var spacing)
+            ? spacing * (units ? points ? 96d / 72 : 1 : font) : 0;
+    }
+
+    static void ApplyStyle(TextElement el, string style, MailArea area, ReaderGraphics? graphics)
+    {
+        if (style.Length == 0) return;
+        string? leading = null;
         foreach (var token in style.Split(';', StringSplitOptions.RemoveEmptyEntries))
         {
             var split = token.Split(':', 2);
@@ -261,29 +412,41 @@ public static class RichMail
                     el.FontFamily = new FontFamily(v);
                     break;
                 case "color":
-                    el.Foreground = Solid(Readable(Parse(v), Dark));
+                    if (graphics != null) graphics.Ink(el, Parse(v), area);
+                    else el.Foreground = Solid(Readable(Parse(v), area.Dark));
                     break;
                 case "font-size" when v.Length > 2 && double.TryParse(v[..^2], NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double size):
                     el.FontSize = Math.Clamp(size * (v.EndsWith("pt", StringComparison.Ordinal) ? 96 / 72d : 1), 11, 42);
                     break;
                 case "font-weight":
-                    el.FontWeight = FontWeights.Bold;
+                    el.FontWeight = v switch { "400" or "normal" => FontWeights.Normal, "500" => FontWeights.Medium, "600" => FontWeights.SemiBold, _ => FontWeights.Bold };
+                    break;
+                case "line-height" when el is Paragraph:
+                    leading = v;
                     break;
                 case "font-style":
                     el.FontStyle = FontStyles.Italic;
                     break;
                 case "text-decoration" when el is Inline inline:
-                    inline.TextDecorations = v == "underline" ? TextDecorations.Underline : TextDecorations.Strikethrough;
+                    inline.TextDecorations = v switch
+                    {
+                        "underline" => TextDecorations.Underline, "none" => null, _ => TextDecorations.Strikethrough
+                    };
                     break;
-                case "text-align" when el is Block b:
-                    b.TextAlignment = v switch
+                case "text-align" when el is Block or TableCell or TableRow:
+                    el.SetValue(Block.TextAlignmentProperty, v switch
                     {
                         "center" => TextAlignment.Center,
                         "right" => TextAlignment.Right,
                         _ => TextAlignment.Left
-                    };
+                    });
                     break;
             }
+        }
+        if (leading != null && el is Paragraph paragraph)
+        {
+            double line = LineSize(leading, el.FontSize);
+            if (line > 0) paragraph.LineHeight = Math.Clamp(line, el.FontSize, el.FontSize * 2.4);
         }
     }
     public static InlineUIContainer InlinePicture(FilePart file, BitmapSource source, int maxWidth = 520)

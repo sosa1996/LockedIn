@@ -115,9 +115,13 @@ internal static partial class Program
         Await(w.CurrentReading);
         Check(w.rows.Count == 150 && VirtualizingPanel.GetIsVirtualizing(w.messages) && w.messages.ItemContainerGenerator.ContainerFromIndex(149) == null, "paged virtualized message list");
         Capture((FrameworkElement)w.Content, "inbox");
+        InboxControls(w);
         MailControls(w, a);
+        var listBefore = w.messages;
         w.OpenFolder(a.Id, Folders.Inbox);
         Await(w.CurrentQuery);
+        Check(ReferenceEquals(listBefore, w.messages) && w.SelectedCount == 0 && w.selectAll.IsChecked == false &&
+            w.selectAll.IsEnabled, "folder navigation reuses the virtualized list and resets both selection controls");
         w.messages.SelectedIndex = 1;
         var picked = w.rows[1];
         w.MoveSelected(Folders.Archive);
@@ -135,6 +139,11 @@ internal static partial class Program
         ar.messages.SelectedIndex = 0;
         Await(ar.CurrentReading);
         Capture((FrameworkElement)ar.Content, "arabic");
+        ar.SelectLoaded();
+        Pump();
+        Capture((FrameworkElement)ar.Content, "selection-rtl");
+        Check(ar.selectAll.IsChecked == true && ar.Selection.Length == ar.rows.Count, "RTL selection state mirrors the loaded rows");
+        ar.messages.UnselectAll();
         Check(ar.FlowDirection == FlowDirection.RightToLeft && Ui.Dark, "RTL and dark mode applied");
         var picker = Invisible(ar.CreateAccountDialog(ar, null));
         Capture((FrameworkElement)picker.Content, "add-account-ar");
@@ -146,6 +155,14 @@ internal static partial class Program
         Pump();
         Ui.ApplyTheme(new Preferences { Arabic = false, Theme = Theme.Light });
         AdditionalWindows(dir);
+        BulkChecks();
+        ReadTimerChecks();
+        PictureTests();
+        NewsletterTests();
+        ReaderLayoutTests();
+        ReaderControls();
+        ActionLayoutTests();
+        FavoritesTests();
     }
     static partial void AdditionalWindows(string dir);
 }

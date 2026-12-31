@@ -25,6 +25,12 @@ public partial class App : Application
             if (!RustCore.Enabled || RustCore.Text("Hi\u202E", 3, RustCore.TextMode.Header) != "Hi" ||
                 !RustCore.TryInventory([1UL << 32, 1UL << 32], 1, 1, 0, new byte[2]))
                 throw new InvalidOperationException("Native self-test failed.");
+            // Exercise the embedded decoder and WPF bridge in the published
+            // executable with a synthetic, solid-color 32 by 16 pixel frame.
+            const string sample = "UklGRj4AAABXRUJQVlA4IDIAAAAQAQCdASogABAAD/gOAAAPBAD++NAL//3Bx//cHH/9wcfvW///f6r/+/1X/9/qv9oQAA==";
+            if (FileSafety.Decode(Convert.FromBase64String(sample), 16, external: true) is not
+                { IsFrozen: true, PixelWidth: 16, PixelHeight: 8 })
+                throw new InvalidOperationException("Native image self-test failed.");
             var w = new MainWindow(temp.FullName, true)
             {
                 WindowStartupLocation = WindowStartupLocation.Manual,
@@ -44,7 +50,9 @@ public partial class App : Application
                     throw new InvalidOperationException();
                 w.vault.Put("check", "version", Environment.Version.Major);
                 using var icon = GetResourceStream(new Uri("pack://application:,,,/LockedIn;component/Assets/LockedIn.ico")).Stream;
-                if (LockedIn.MainWindow.Document("Notices.Components.txt").Length < 100 || LockedIn.MainWindow.Document("Help.Account-setup.txt").Length < 100)
+                if (LockedIn.MainWindow.Document("Notices.Components.txt").Length < 100 ||
+                    LockedIn.MainWindow.Document("Notices.WebP.txt").Length < 100 ||
+                    LockedIn.MainWindow.Document("Help.Account-setup.txt").Length < 100)
                     throw new InvalidDataException();
                 if (icon.Length < 50 || typeof(App).Assembly.GetManifestResourceInfo("LockedIn.UpdateKey.pem") == null)
                     throw new InvalidDataException();

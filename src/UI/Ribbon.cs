@@ -2,12 +2,12 @@ namespace LockedIn;
 
 public sealed partial class MainWindow
 {
-    readonly List<(Button Button, bool Single)> selectionButtons = [];
+    readonly List<Button> selectionButtons = [];
     void UpdateActions()
     {
-        var count = messages?.SelectedItems.Count ?? 0;
-        foreach (var pair in selectionButtons)
-            pair.Button.IsEnabled = page == Page.Mail && (pair.Single ? count == 1 && Selected?.Folder is not (Folders.Drafts or Folders.Outbox) : count > 0);
+        bool enabled = page == Page.Mail && SelectedCount > 0;
+        foreach (var button in selectionButtons)
+            button.IsEnabled = enabled;
     }
     void DrawRibbon()
     {
@@ -22,25 +22,25 @@ public sealed partial class MainWindow
         ribbon.Child = Card(g, 8).Space(8, 3, 10, 7);
         List<Control> extra = [];
         double available = WorkspaceWidth - 18 - 36 - 13 - 46;
-        void Add(Button b, Func<Control> alternative, bool selection = false, bool one = false, bool force = false)
+        void Add(Button b, Func<Control> alternative, bool selection = false)
         {
             b.Margin = new Thickness(1, 0, 1, 0);
             b.Measure(new Size(double.PositiveInfinity, 40));
             var width = b.DesiredSize.Width;
-            if (!force && available < width)
+            if (available < width)
             {
                 extra.Add(alternative());
                 return;
             }
             available -= width;
             if (selection)
-                selectionButtons.Add((b, one));
+                selectionButtons.Add(b);
             band.Children.Add(b);
         }
-        void Command(string title, string glyph, Action action, bool selection = false, bool primary = false, bool one = false, bool compact = false, string? color = null)
+        void Command(string title, string glyph, Action action, bool selection = false, bool primary = false, bool compact = false, string? color = null)
         {
             var btn = compact ? IB(glyph, title, action, 16, 34, color) : Btn(title, action, glyph, primary, color);
-            Add(btn, () => Item(title, action, glyph, !selection || messages?.SelectedItems.Count > 0), selection, one);
+            Add(btn, () => Item(title, action, glyph, !selection || messages?.SelectedItems.Count > 0), selection);
         }
         void Drop(string title, string glyph, Func<Control[]> menu, bool selection = false, string? color = null)
         {
@@ -90,10 +90,6 @@ public sealed partial class MainWindow
             Command(Folders.Title(Folders.Archive), ArchiveIcon, () => MoveSelected(Folders.Archive), true, compact: tiny, color: "Success");
             Command(L("Junk", "غير هام"), "\uE7BA", () => MoveSelected(Folders.Junk), true, compact: true);
             Drop(L("Move to", "نقل إلى"), "\uE8DE", () => MoveItems(), true, "AccentText");
-            Sep();
-            Command(L("Reply", "رد"), ReplyIcon, () => Reply(1), true, one: true, compact: true, color: "AccentText");
-            Command(L("Reply all", "رد على الكل"), ReplyAllIcon, () => Reply(2), true, one: true, compact: true, color: "AccentText");
-            Command(L("Forward", "إعادة التوجيه"), ForwardIcon, () => Reply(3), true, one: true, compact: true, color: "AccentText");
             Sep();
             Command(L("Read / Unread", "مقروء / غير مقروء"), "\uE8C3", ToggleRead, true, compact: tiny);
             Drop(L("Categorize", "تصنيف"), "\uE8EC", CategoryItems, true, "Success");

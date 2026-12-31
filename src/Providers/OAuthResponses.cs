@@ -59,8 +59,8 @@ public static partial class OAuth
                 {
                     if (a.Provider == Provider.Google && DesktopClient.IsMailboxClient(a.ClientId) &&
                         error is "invalid_client" or "unauthorized_client" or "invalid_request")
-                        return new ReconnectRequired(L("Google couldn’t verify this connection. Check the desktop client in Google Cloud and update the Google connection in Settings → Accounts.",
-                            "تعذّر على Google التحقق من الاتصال. راجع عميل سطح المكتب في Google Cloud ثم حدّث اتصال Google من الإعدادات ثم الحسابات."));
+                        return new ReconnectRequired(L("Google couldn’t verify LockedIn on this PC. Contact the person who set up the app.",
+                            "تعذّر على Google التحقق من LockedIn على هذا الجهاز. تواصل مع من أعدّ التطبيق."));
                     return AccessProblem(a.Provider, error, renewal);
                 }
             }
@@ -85,8 +85,13 @@ public static partial class OAuth
             // A usable refresh token is checked independently.
             if (scope == "offline_access" || granted.Contains(scope))
                 continue;
-            if (scope is "Calendars.ReadWrite" or "MailboxSettings.ReadWrite" ||
-                scope.EndsWith("/calendar.events", StringComparison.Ordinal) || scope.EndsWith("/gmail.settings.basic", StringComparison.Ordinal))
+            // A previously connected calendar may retain the old, broader events
+            // grant on refresh. New sign-ins only request calendars the user owns.
+            if (google && scope == ProviderOptions.GoogleOwnedEvents &&
+                granted.Contains("https://www.googleapis.com/auth/calendar.events"))
+                continue;
+            if (scope is "Calendars.ReadWrite" or "MailboxSettings.ReadWrite" or
+                ProviderOptions.GoogleOwnedEvents or ProviderOptions.GoogleVacation)
                 throw new ReconnectRequired(L("An optional permission is missing. Allow it, or turn off calendar sync or automatic replies and sign in again.",
                     "هناك إذن اختياري مفقود. امنحه أو عطّل مزامنة التقويم أو الردود التلقائية ثم سجّل الدخول مجددًا."));
             throw new ReconnectRequired(L("Mail access is incomplete. Sign in again and allow access to your mailbox and sending mail.",

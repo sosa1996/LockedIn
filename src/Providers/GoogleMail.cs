@@ -55,6 +55,57 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
             return Folders.Sent;
         return Folders.Archive;
     }
+    // Parse only the fields needed by the mail store. Retaining a JsonDocument
+    // for a large base64 payload can leave a similarly sized rented metadata
+    // buffer in the shared pool, even when the message has only a few fields.
+    internal static (HashSet<string> Labels, string Thread, byte[]? Mime) ParseResponse(ReadOnlySpan<byte> json)
+    {
+        var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = 32 });
+        if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException();
+        HashSet<string>? labels = null;
+        byte[]? raw = null;
+        string? thread = null;
+        while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
+        {
+            bool content = reader.ValueTextEquals("raw"u8);
+            bool ids = reader.ValueTextEquals("labelIds"u8);
+            bool conversation = reader.ValueTextEquals("threadId"u8);
+            if (!reader.Read()) throw new JsonException();
+            if (content)
+            {
+                if (raw != null || reader.TokenType != JsonTokenType.String) throw new JsonException();
+                if (!reader.ValueIsEscaped)
+                    raw = DecodeMessage(reader.ValueSpan);
+                else
+                {
+                    var buffer = new byte[reader.ValueSpan.Length];
+                    int n = reader.CopyString(buffer);
+                    raw = DecodeMessage(buffer.AsSpan(0, n));
+                }
+            }
+            else if (ids)
+            {
+                if (labels != null || reader.TokenType != JsonTokenType.StartArray) throw new JsonException();
+                labels = [];
+                while (reader.Read() && reader.TokenType == JsonTokenType.String)
+                {
+                    if (reader.ValueSpan.Length > 4096 || labels.Count >= 10000) throw new JsonException();
+                    labels.Add(reader.GetString()!);
+                }
+                if (reader.TokenType != JsonTokenType.EndArray) throw new JsonException();
+            }
+            else if (conversation)
+            {
+                if (thread != null || reader.TokenType != JsonTokenType.String || reader.ValueSpan.Length > 4096)
+                    throw new JsonException();
+                thread = reader.GetString();
+            }
+            else reader.Skip();
+        }
+        if (reader.TokenType != JsonTokenType.EndObject || reader.Read()) throw new JsonException();
+        return (labels ?? [], thread ?? "", raw);
+    }
+
     async Task Get(string id, bool history, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -64,15 +115,15 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
             return;
         try
         {
-            var data = await api.Json(Root + "messages/" + Escape(id) + "?format=" + (cached == null ? "raw" : "minimal"), ct, max: 68 * 1024 * 1024);
-            var labels = data.Arr("labelIds").Select(x => x.GetString() ?? "").ToHashSet();
+            var bytes = await api.Request(Root + "messages/" + Escape(id) + "?format=" + (cached == null ? "raw" : "minimal"), ct, max: 68 * 1024 * 1024);
+            var (labels, threadId, mime) = ParseResponse(bytes);
             string folder = Folder(labels);
             bool read = !labels.Contains("UNREAD"), flag = labels.Contains("STARRED");
             if (!sync.Known(folder, "", id, read, flag))
             {
                 bool? other = labels.Contains("CATEGORY_PROMOTIONS") || labels.Contains("CATEGORY_SOCIAL") || labels.Contains("CATEGORY_FORUMS") ? true :
                     labels.Contains("CATEGORY_PERSONAL") ? false : null;
-                sync.Receive(From64(data.Str("raw")), folder, "", id, read, flag, other, data.Str("threadId"));
+                sync.Receive(mime ?? throw new FormatException(), folder, "", id, read, flag, other, threadId);
             }
             var stored = cached ?? Db.Existing(Id, "", id);
             if (stored != null)

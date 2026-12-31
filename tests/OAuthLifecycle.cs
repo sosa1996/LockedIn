@@ -51,6 +51,18 @@ internal static partial class Program
             (await Outcome(gmail, Token(""))).Contains("Mail access"),
             "Google scopes are case sensitive, untrusted Graph prefixes and explicit empty grants rejected");
         var extended = gmail with { VacationPermission = true, SyncCalendar = true };
+        const string calendar = "https://www.googleapis.com/auth/calendar.events.owned";
+        const string settings = "https://www.googleapis.com/auth/gmail.settings.basic";
+        var gmailEvents = gmail with { SyncCalendar = true };
+        Check(ProviderOptions.Scope(gmail) == gmailScope && ProviderOptions.Scope(gmailEvents) == gmailScope + " " + calendar &&
+            ProviderOptions.Scope(gmail with { VacationPermission = true }) == gmailScope + " " + settings &&
+            ProviderOptions.Scope(extended) == gmailScope + " " + calendar + " " + settings,
+            "Gmail asks only for mail by default, with owned events and automatic replies separately opt-in");
+        Check((await Outcome(gmailEvents, Token(gmailScope + " " + calendar + ".readonly"))).Contains("optional permission") &&
+            (await Outcome(extended, Token(gmailScope + " " + calendar))).Contains("optional permission") &&
+            (await Outcome(extended, Token(gmailScope + " " + settings))).Contains("optional permission") &&
+            await Outcome(gmailEvents, Token(gmailScope + " https://www.googleapis.com/auth/calendar.events")) == "preserved",
+            "Google rejects partial optional access and accepts an earlier full events grant on renewal");
         var shared = ms with { Shared = "shared@example.invalid" };
         var msCalendar = ms with { SyncCalendar = true };
         var msReplies = ms with { VacationPermission = true };

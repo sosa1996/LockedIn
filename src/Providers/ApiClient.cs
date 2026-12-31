@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Buffers.Text;
 using System.Net.Http.Headers;
 
 namespace LockedIn;
@@ -33,23 +35,84 @@ public static class Network
     };
     public static async Task<byte[]> Read(HttpResponseMessage response, int max, CancellationToken token)
     {
-        if (response.Content.Headers.ContentLength > max)
-            throw new UserProblem(L("Provider response exceeds the size limit.", "تجاوز رد المزوّد حد الحجم."));
+        static UserProblem TooLarge() => new(L("Provider response exceeds the size limit.", "تجاوز رد المزوّد حد الحجم."));
+        var length = response.Content.Headers.ContentLength;
+        if (length > max)
+            throw TooLarge();
         await using var stream = await response.Content.ReadAsStreamAsync(token).ConfigureAwait(false);
-        using var buffer = new MemoryStream();
-        byte[] chunk = new byte[65536];
-        int n;
-        while ((n = await stream.ReadAsync(chunk, token).ConfigureAwait(false)) > 0)
+        return await ReadBounded(stream, length, max, TooLarge, token).ConfigureAwait(false);
+    }
+
+    // Known-length responses only need the final array. For decompressed or
+    // chunked bodies, avoid growing a contiguous buffer to twice the payload.
+    internal static async Task<byte[]> ReadBounded(Stream stream, long? length, int max, Func<UserProblem> tooLarge, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        if (length is null && stream.CanSeek)
+            length = stream.Length - stream.Position;
+        if (length is long bytes)
         {
-            if (buffer.Length + n > max)
-                throw new UserProblem(L("Provider response exceeds the size limit.", "تجاوز رد المزوّد حد الحجم."));
-            buffer.Write(chunk, 0, n);
+            if (bytes < 0 || bytes > max)
+                throw tooLarge();
+            var result = new byte[bytes];
+            await stream.ReadExactlyAsync(result, token).ConfigureAwait(false);
+            if (await stream.ReadAsync(new byte[1], token).ConfigureAwait(false) != 0)
+                throw bytes == max ? tooLarge() : new InvalidDataException();
+            return result;
         }
-        return buffer.ToArray();
+        const int chunk = 32768;
+        List<byte[]> parts = [];
+        int total = 0;
+        try
+        {
+            while (true)
+            {
+                var part = ArrayPool<byte>.Shared.Rent(chunk);
+                parts.Add(part);
+                int filled = 0;
+                while (filled < chunk)
+                {
+                    int capacity = Math.Min(chunk - filled, max - total);
+                    if (capacity < chunk - filled) ++capacity;
+                    int n = await stream.ReadAsync(part.AsMemory(filled, capacity), token).ConfigureAwait(false);
+                    if (n == 0)
+                    {
+                        var result = new byte[total];
+                        int offset = 0;
+                        foreach (var piece in parts)
+                        {
+                            int count = Math.Min(chunk, total - offset);
+                            piece.AsSpan(0, count).CopyTo(result.AsSpan(offset));
+                            offset += count;
+                        }
+                        return result;
+                    }
+                    if (n > max - total)
+                        throw tooLarge();
+                    filled += n;
+                    total += n;
+                }
+            }
+        }
+        finally
+        {
+            foreach (var part in parts)
+                ArrayPool<byte>.Shared.Return(part, clearArray: true);
+        }
     }
     public static string Escape(string s) => Uri.EscapeDataString(s);
-    public static string B64(byte[] bytes) => Convert.ToBase64String(bytes).TrimEnd('=').Replace('+', '-').Replace('/', '_');
-    public static byte[] From64(string s) => Convert.FromBase64String(s.Replace('-', '+').Replace('_', '/').PadRight((s.Length + 3) / 4 * 4, '='));
+    public static string B64(byte[] bytes) => Base64Url.EncodeToString(bytes);
+    public static byte[] From64(string s) => Base64Url.DecodeFromChars(s);
+    internal static byte[] DecodeMessage(ReadOnlySpan<byte> text)
+    {
+        int length = text.TrimEnd((byte)'=').Length;
+        if (text.Length - length > 2 || length % 4 == 1) throw new FormatException();
+        int size = length / 4 * 3 + (length % 4 == 0 ? 0 : length % 4 - 1);
+        if (size > FileSafety.MaxMessage) throw new FormatException();
+        var result = GC.AllocateUninitializedArray<byte>(size);
+        if (Base64Url.DecodeFromUtf8(text, result) != size) throw new FormatException();
+        return result;
+    }
     public static string Str(this JsonElement x, string key) => x.ValueKind == JsonValueKind.Object && x.TryGetProperty(key, out var p) ? p.ValueKind switch
     {
         JsonValueKind.String => p.GetString() ?? "",

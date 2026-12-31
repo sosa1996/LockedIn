@@ -76,7 +76,7 @@ public sealed partial class Vault : IDisposable
             var cipher = Value<string>("PRAGMA cipher");
             if (!string.Equals(cipher, "chacha20", StringComparison.OrdinalIgnoreCase))
                 throw new CryptographicException("Unexpected encryption provider");
-            Run("PRAGMA temp_store=MEMORY; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA cache_size=-16384; PRAGMA busy_timeout=5000;");
+            Run("PRAGMA temp_store=MEMORY; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA cache_size=-8192; PRAGMA busy_timeout=5000;");
             if (Value<long>("PRAGMA user_version") > 2)
                 throw new UserProblem(L("This profile requires a newer version of LockedIn.", "يتطلب هذا الملف إصدارًا أحدث."));
             Atomic(() =>
@@ -111,6 +111,7 @@ public sealed partial class Vault : IDisposable
         CREATE INDEX IF NOT EXISTS ix_unread ON letters(account,folder) WHERE snooze=0 AND (seen=0 OR folder IN ('Drafts','Outbox'));
         CREATE INDEX IF NOT EXISTS ix_flag ON letters(account) WHERE flag=1 AND folder NOT IN ('Deleted Items','Junk Email');
         CREATE INDEX IF NOT EXISTS ix_message ON letters(account,mid);
+        CREATE INDEX IF NOT EXISTS ix_sender_history ON letters(account,addr COLLATE NOCASE,stamp DESC,id DESC);
         CREATE INDEX IF NOT EXISTS ix_conversations ON letters(account,thread,folder,pin DESC,stamp DESC,id DESC,other,snooze);
         CREATE INDEX IF NOT EXISTS ix_delivery ON letters(delivery,due);
         CREATE INDEX IF NOT EXISTS ix_reminder ON letters(reminder) WHERE reminder>0;
@@ -192,6 +193,13 @@ public sealed partial class Vault : IDisposable
             finally { tx = null; }
         }
     }
+    internal void ReleaseIdleCache()
+    {
+        lock (gate)
+        {
+            if (!Disposed) Run("PRAGMA shrink_memory");
+        }
+    }
     public void Dispose()
     {
         lock (gate)
@@ -211,9 +219,30 @@ public sealed partial class Vault : IDisposable
         return b == null ? default : JsonSerializer.Deserialize<T>(b);
     }
     public List<T> All<T>(string kind) => Query("SELECT data FROM kv WHERE kind=@0", r => JsonSerializer.Deserialize<T>((byte[])r[0])!, kind);
+    internal Person? ContactFor(string address)
+    {
+        // A card needs just one local contact. Don't hydrate the entire
+        // address book (including notes and distribution lists) on a click.
+        var match = Value<byte[]>("""
+            SELECT data FROM kv WHERE kind='person'
+            AND json_extract(CAST(data AS TEXT),'$.Email') = @0 COLLATE NOCASE
+            AND coalesce(json_array_length(CAST(data AS TEXT),'$.Members'),0)=0
+            ORDER BY id LIMIT 1
+            """, address);
+        return match == null ? null : JsonSerializer.Deserialize<Person>(match);
+    }
     public void Remove(string kind, string id) => Run("DELETE FROM kv WHERE kind=@0 AND id=@1", kind, id);
-    public Preferences LoadPreferences() => Get<Preferences>("profile", "ui") ?? new();
-    public void Save(Preferences p) => Put("profile", "ui", p);
+    public Preferences LoadPreferences()
+    {
+        var prefs = Get<Preferences>("profile", "ui") ?? new();
+        if (!prefs.ReadDelayConfigured && prefs.ReadDelay == 2) prefs.ReadDelay = 0;
+        return prefs;
+    }
+    public void Save(Preferences p)
+    {
+        p.ReadDelayConfigured = true;
+        Put("profile", "ui", p);
+    }
     public List<Account> Accounts() => All<Account>("account").OrderBy(a => a.Address, StringComparer.OrdinalIgnoreCase).ToList();
     public bool HasAccount(string id) => Value<long>("SELECT 1 FROM kv WHERE kind='account' AND id=@0", id) == 1;
     public void SaveAccount(Account a, Credentials credentials)

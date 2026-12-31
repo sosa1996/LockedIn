@@ -1,0 +1,6 @@
+[source.crates-io]
+replace-with = "lockedin-vendor"
+
+[source.lockedin-vendor]
+directory = "vendor"
+

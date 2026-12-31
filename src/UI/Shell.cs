@@ -48,7 +48,7 @@ public sealed partial class MainWindow
         toastTimer.Tick += (_, _) => { toastTimer.Stop(); toast.Visibility = Visibility.Collapsed; };
         SizeChanged += (_, _) => { resizeDelay.Stop(); resizeDelay.Start(); };
         PreviewKeyDown += Keys;
-        ContentRendered += (_, _) => { if (page == Page.Mail) messages?.Focus(); };
+        ContentRendered += (_, _) => { if (page == Page.Mail && IsActive) messages?.Focus(); };
         RefreshShell();
     }
     partial void RefreshShell()
@@ -95,6 +95,8 @@ public sealed partial class MainWindow
     {
         base.OnStateChanged(e);
         FitCaption();
+        NoteActivity();
+        if (WindowState != WindowState.Minimized) _ = readingGraphics?.SleepImages(false);
         if (WindowState == WindowState.Minimized && prefs.Tray && !TestMode)
             MinimizeToTray();
     }
@@ -323,6 +325,7 @@ public sealed partial class MainWindow
         DrawTabs();
         DrawRibbon();
         NetworkChanged();
+        if (page == Page.Mail && SelectedCount == 1 && prefs.Pane != Pane.Off) OnSelection();
         Toast(prefs.Offline ? L("Working offline", "العمل دون اتصال") : L("Back online", "العمل عبر الإنترنت"));
     }
     void DrawDay()
@@ -338,6 +341,7 @@ public sealed partial class MainWindow
     {
         if (target == page)
             return;
+        if (page == Page.Mail) StopReading();
         page = target;
         ribbonTab = 0;
         term = "";

@@ -58,6 +58,7 @@ internal static partial class Program
             Console.WriteLine("BENCH " + name + " ms, first: " + measures[0] + ", median: " + measures.Order().ElementAt(2) + ", max: " + measures.Max());
         }
         Run("inbox page 150", () => clean.List(new()).Count == 150);
+        Run("sender cards", () => clean.SenderHistory(new Letter(), "tester25@example.invalid", 4).Count == 4);
         Run("inbox with threads", () => clean.List(new(Threads: true))[0].GroupSize == 3);
         Run("focused with threads", () => clean.List(new(Other: false, Threads: true))[0].GroupSize == 3);
         Run("individual account with threads", () => clean.List(new(Ids.Local, Threads: true))[0].GroupSize == 3);
@@ -66,6 +67,15 @@ internal static partial class Program
         Run("unified unread counts", () => clean.Counts()[(Ids.All, Folders.Inbox)] == 50000);
         Run("sender suggestions", () => clean.Addresses("tester12").Count > 0);
         Console.WriteLine("BENCH test process peak working set " + Process.GetCurrentProcess().PeakWorkingSet64 + " bytes");
+        sw.Restart();
+        var selected = clean.MatchingSelection(new(Threads: true));
+        var selectMs = sw.ElapsedMilliseconds;
+        sw.Restart();
+        clean.MarkSelection(selected.Ids, true);
+        var markMs = sw.ElapsedMilliseconds;
+        Console.WriteLine($"BENCH 100000 local selection {selectMs} ms, bulk mark {markMs} ms");
+        Check(selected.Ids.Count == total && clean.Value<long>("SELECT COUNT(*) FROM letters WHERE seen=1") == total &&
+            clean.Value<long>("SELECT COUNT(*) FROM pending") == 0, "100,000-message grouped selection marks cached mail without a server queue");
         Check(clean.Value<long>("SELECT COUNT(*) FROM letters") == total && clean.Value<string>("PRAGMA quick_check") == "ok", "100,000-message encrypted cache and index integrity");
     }
 }

@@ -42,7 +42,7 @@
     <Touch Files="$(RustDll)" />
   </Target>
   <ItemGroup>
-    <RustSource Include="..\native\src\**\*.rs" />
+    <RustSource Include="..\native\src\**\*.rs;..\native\dependencies.json;..\native\.cargo\config.toml;..\native\vendor\**\*.rs;..\native\vendor\**\Cargo.toml;..\native\vendor\**\.cargo-checksum.json" />
   </ItemGroup>
   <Target Name="PinRustCore" BeforeTargets="GetAssemblyAttributes" DependsOnTargets="BuildRustCore">
     <GetFileHash Files="$(RustDll)" Algorithm="SHA256">

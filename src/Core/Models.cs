@@ -148,7 +148,10 @@ public record Category(string Name, string Color)
     public override string ToString() => Name;
 }
 public record Rule(string Id, string Name, string Account, string Sender, string Subject, string Folder, string Category, bool Read, bool Flag, bool Enabled = true);
-public record Favorite(string Account, string Folder);
+public record Favorite(string Account, string Folder, string? Label = null)
+{
+    public bool PointsTo(string account, string folder) => Account == account && Folder == folder;
+}
 public record FolderInfo(string Account, string Name, string Remote, bool LocalOnly = false);
 public record Pending(long Id, long Letter, string Account, Change Change, string Value, string Source = "");
 public record FilePart(string Name, string Type, byte[] Data, string ContentId = "", bool Inline = false)
@@ -412,7 +415,10 @@ public class Preferences
     public bool IncludeOriginal { get; set; } = true;
     public string ComposeFont { get; set; } = "Segoe UI";
     public int ComposeSize { get; set; } = 11;
-    public int ReadDelay { get; set; } = 2;
+    public int ReadDelay { get; set; }
+    // Old profiles serialized a two-second default with no indication of
+    // whether the user had chosen it. Preserve any delay saved from now on.
+    public bool ReadDelayConfigured { get; set; }
     public int UndoSeconds { get; set; } = 10;
     public int Interval { get; set; } = 5;
     public int BatchSize { get; set; } = 50;
@@ -447,6 +453,8 @@ public class Preferences
     public List<Rule> Rules { get; set; } = [];
     public List<string> Block { get; set; } = [];
     public List<string> Safe { get; set; } = [];
+    public bool SafePictures { get; set; } = true;
+    public bool ListedPicturesOnly { get; set; }
     public List<string> OtherSenders { get; set; } = [];
     public List<string> FocusedSenders { get; set; } = [];
     public List<string> Calendars { get; set; } = ["Calendar"];

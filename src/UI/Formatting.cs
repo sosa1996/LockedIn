@@ -148,7 +148,7 @@ internal sealed partial class ComposeWindow
         editor.CaretPosition = cursor.End;
         Changed();
     }
-    Control[] Signatures()
+    internal Control[] Signatures()
     {
         var list = prefs.Signatures.Where(s => s.Account == data.Account || s.Account == Ids.All).Select(s => (Control)Item(s.Name, () => InsertText("\n" + s.Text))).ToList();
         if (list.Count > 0)
@@ -173,7 +173,7 @@ internal sealed partial class ComposeWindow
         else
             editor.Document.Blocks.Add(marker);
     }
-    Control[] Templates()
+    internal Control[] Templates()
     {
         var list = prefs.Templates.Select(t => (Control)Item(t.Name, () => InsertText(t.Text))).ToList();
         if (list.Count > 0)

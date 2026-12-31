@@ -1,10 +1,10 @@
 # LockedIn development checklist
 
-Started before implementation on 27 December 2026. Updated 28 December 2026 UTC. A checked entry records a specific test or review. Unchecked entries include implemented features that still need validation. See [test output](Test-results.txt), [comparison](Comparison.md) and [security review](Security.md).
+Started before implementation on 27 December 2026. Updated 30 December 2026 UTC. A checked entry records a specific test or review. Unchecked entries include implemented features that still need validation. See [test output](Test-results.txt), [comparison](Comparison.md) and [security review](Security.md).
 
 ## Baseline
 
-- [x] Read the supplied brief and check for screenshot references. No screenshots were included.
+- [x] Read the supplied brief and check for screenshot references. The initial brief included no screenshots. A later reader example guided the newsletter tests.
 - [x] Review Microsoft's Windows feature comparison, layout guidance and keyboard references.
 - [x] Record architecture, provider prerequisites and security boundaries in [Design.md](Design.md).
 
@@ -33,7 +33,8 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Exercise Graph large attachment and Gmail upload request formats, origin restrictions and unexpected offsets with mock services.
 - [x] Exercise thread grouping, classification, safe and blocked senders, first-match rules, read, flag, unpin, snooze, move and bulk archive.
 - [x] Test attachment safety, remote-image blocking, marked file replacement, EML byte retention, MSG fields and a seven-message PST import.
-- [ ] Exercise actual drag/drop, print, signatures, template insertion, timed auto-read and autosave, category UI, favorites and nested folder creation across providers.
+- [x] Check the delayed and immediate read timers with simulated window focus, local favorite renaming, composer templates and timed autosave.
+- [ ] Verify physical drag and drop, printing, foreground handoff, category controls and nested folder creation on live providers.
 - [ ] Verify live scheduled delivery, receipts, shared sending, automatic replies, remote provider drafts, duplicate Sent behavior and notifications. Full provider draft editing remains unsupported.
 - [ ] Expand archive compatibility and malicious input testing. MSG and PST writing and OST are outside this release.
 
@@ -73,6 +74,7 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Migrate text cleanup, preview generation and IMAP inventory to an offline-built Rust library. Preserve the C# interface and SQLite schema.
 - [x] Check native arguments, all UTF-16 code units, multilingual text, parallel calls and a 100,000-UID snapshot against the original algorithms.
 - [x] Run Rust unit tests, the WPF suite in both modes, the standalone EXE with its bundled DLL, and missing and corrupt DLL fallback checks.
+- [x] Verify lossless and lossy WebP, transparency, constrained resizing, visible WPF pixels, malformed input rejection and offline dependency checks.
 - [ ] Measure wall-clock synchronization and resource use against large live IMAP accounts.
 
 ## 9. Browser sign-in
@@ -85,6 +87,8 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Check incomplete grants, denial, token rotation, concurrent refresh, stale sessions and recovery after revocation.
 - [x] Check opt-in personal Gmail app-password setup, fixed endpoints, input validation and both TLS mail logins with synthetic test data.
 - [x] Test protected Google desktop setup, verification in the browser, rollback, renewal and local removal with synthetic credentials.
+- [x] Simulate adding and removing Gmail without changing an existing Microsoft identity, token, calendar or default account.
+- [x] Confirm the registered Google client reaches account selection for mail and all optional combinations without using a mailbox.
 - [x] Validate a Microsoft Graph-format manifest and reject unsupported audiences, unsafe redirects and application permissions.
 - [x] Check the registered public client, eight delegated scopes and local return addresses for personal and organizational sign-in without using an account.
 - [x] Test calendar opt-in and a missing calendar grant on a clean Microsoft installation using simulated Microsoft responses.
@@ -98,3 +102,24 @@ Started before implementation on 27 December 2026. Updated 28 December 2026 UTC.
 - [x] Document installation, account setup, security findings, comparison, tested behavior, licensing and gaps.
 - [x] Verify the signed update manifest and all five SHA-256 entries, check both ZIPs and build from independently extracted source.
 - [ ] Complete interactive acceptance tests before replacing a primary mail client.
+
+## 11. Reading, selection and memory
+
+- [x] Verify the three subject arrows and their unsent compositions, including Drafts and Outbox exclusions.
+- [x] Check sender, To and Cc profiles, exact mailbox history, attachment filtering, paging across equal dates, stale items and release of closed cards.
+- [x] Compare padded action links, outlines, spacer rows and large button radii in narrow and wide native previews.
+
+- [x] Cover rapid preview changes, manual unread, inactive windows, updated inbox counts, single selection and multi-selection with off-screen WPF controls.
+- [x] Exercise selection across cached pages and search results, including a message delivered after selecting all matches.
+- [x] Check automatic and manual picture loads, authentication and sender mismatch, cancellation, deduplication and private-address filtering with simulated hosts.
+- [x] Render zero-font newsletter cells, gradients, background artwork, local MIME images and alternate sources. Check actual output pixels and resize the reading pane.
+- [x] Verify address selection and native copy data without changing the system clipboard. Keep mail shortcuts out of focused address fields.
+- [x] Verify the active preview marks read while pictures are pending. Check migration of the two-second default and preservation of manual and custom settings.
+- [x] Inspect deep job alert layouts, left-aligned headings, badge icons, corner clipping, action confirmations and original colors in dark mode.
+- [x] Verify the one-message Show content action, partial retry, warning headers and saved privacy choices in English and Arabic.
+- [x] Exercise duplicate Favorites, nested folders, renaming, cancellation, restart, reset and removal. Verify folder names, account selection and counts.
+- [x] Test signature replacement, templates, file drop, timed autosave, closing with a pending edit and reopening the same draft.
+- [ ] Compare large image-led newsletters on more devices and test hosts which require an enterprise proxy.
+- [x] Compare inbox allocations and measure private working set, total working set and private commit in separate packaged test processes.
+- [ ] Confirm smoothness on multiple physical displays and compare a long live synchronization session with the [isolated workload](Performance.md).
+- [ ] Verify ordinary Google browser access with a production-approved client before any public Google distribution.

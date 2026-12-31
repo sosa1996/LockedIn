@@ -1,7 +1,7 @@
-LockedIn 1.5.1 for Windows x64
+LockedIn 1.7.3 for Windows x64
 Third-party software notices
 
-These notices apply to the named components. Packages and runtime files are used unmodified. The license documents and acknowledgments here are included in the executable and in the distribution folder. The public source locations below identify the corresponding upstream code. Opening a URL is optional.
+These notices apply to the named components. .NET packages are restored from NuGet. The Rust dependencies are included in the source archive. The .NET SDK precompiles eligible assemblies using ReadyToRun. The license documents and acknowledgments here are included in the executable and in the distribution folder. The public source locations below identify the corresponding upstream code. Opening a URL is optional.
 
 Mail and documents
 
@@ -43,12 +43,18 @@ See SQLite3MC/THIRD_PARTY_NOTICES.md and SQLite3MC/licenses for bundled componen
 
 Rust native library
 
-lockedin_core 1.1.0 · Original LockedIn code · No external Cargo crates
+lockedin_core 1.7.3 · Original LockedIn code
+image-webp 0.2.5 · Still WebP decoding · MIT
+byteorder-lite 0.1.0 · Numeric byte ordering for image-webp · MIT
+quick-error 2.0.1 · Error types for image-webp · MIT
+See WebP.txt for upstream links and the license texts. Source is bundled with the source release.
 Rust 1.101.0 standard library · MIT or Apache-2.0 with upstream notices and exceptions
 https://github.com/rust-lang/rust/tree/4fe83d837d4fb63f0c49e9bf5c74ea07cb8ced25/library
 See Rust-Standard-Library.txt for the standard library copyright inventory, including toolchain dependencies, and Rust-Licenses.txt for license texts and the GNU target runtime exception. The full toolchain is not shipped with the application.
 
 Windows .NET runtime
+
+Build tools also use Microsoft.NETCore.App.Crossgen2.win-x64 and Microsoft.AspNetCore.App.Runtime.win-x64 10.0.16. The SDK restores these for publishing. LockedIn does not start an ASP.NET service.
 
 Microsoft.NETCore.App.Runtime.win-x64 and Microsoft.WindowsDesktop.App.Runtime.win-x64 10.0.16 · MIT
 See DotNet.txt, DesktopRuntime.txt, DotNet-ThirdParty.txt, WindowsForms-ThirdParty.txt and WPF-ThirdParty.txt.

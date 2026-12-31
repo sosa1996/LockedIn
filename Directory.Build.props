@@ -12,10 +12,19 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
-    <Version>1.5.1</Version>
+    <Version>1.7.3</Version>
+    <!-- Avoid keeping two generations of JIT output resident in long inbox sessions. -->
+    <TieredCompilation>false</TieredCompilation>
+    <!-- Precompile individual assemblies. Reuse the SDK's compiled framework
+         instead of generating a second, larger composite runtime image. -->
+    <PublishReadyToRun>true</PublishReadyToRun>
+    <PublishReadyToRunComposite>false</PublishReadyToRunComposite>
     <Authors>LockedIn</Authors>
     <Product>LockedIn</Product>
     <SatelliteResourceLanguages>en;ar</SatelliteResourceLanguages>
     <DebugType>embedded</DebugType>
   </PropertyGroup>
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="System.GC.ConserveMemory" Value="7" />
+  </ItemGroup>
 </Project>

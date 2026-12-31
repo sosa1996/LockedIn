@@ -1,4 +1,5 @@
 using System.Net.NetworkInformation;
+using System.Runtime.InteropServices;
 using System.ComponentModel;
 
 namespace LockedIn;
@@ -16,25 +17,118 @@ public sealed partial class MainWindow
     bool closing;
     readonly List<string> activity = [];
     DateTime lastDay = DateTime.Today;
+    long lastInteraction = Environment.TickCount64;
+    long lastReclaim, allocatedAtReclaim, returnedAt;
+    bool returnedPages;
+    ReaderGraphics? readingGraphics;
+    Task idleCleanup = Task.CompletedTask;
+
+    internal void NoteActivity()
+    {
+        lastInteraction = Environment.TickCount64;
+        returnedPages = false;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct HeapOptimization { public uint Version, Flags; }
+    [DllImport("kernel32.dll")]
+    static extern bool HeapSetInformation(IntPtr heap, int infoClass, ref HeapOptimization settings, nuint size);
+    [DllImport("kernel32.dll")]
+    static extern IntPtr GetCurrentProcess();
+    [DllImport("kernel32.dll")]
+    static extern bool K32EmptyWorkingSet(IntPtr process);
+
+    bool Minimized => WindowState == WindowState.Minimized || !IsVisible;
+    bool BusyForCleanup => closing || running || applyingSelection || importing || !CurrentQuery.IsCompleted ||
+        !CurrentReading.IsCompleted || !CurrentPictures.IsCompleted || OwnedWindows.Count != 0 || currentProfile != null;
+
+    internal Task ReclaimIdle(long now)
+    {
+        // Never replace visible pictures when the user is reading next to another app.
+        long quiet = now - lastInteraction;
+        if (quiet < 5000 || !idleCleanup.IsCompleted || BusyForCleanup) return idleCleanup;
+        bool background = Minimized || !ReadingActive;
+        bool burst = GC.GetGCMemoryInfo().TotalCommittedBytes >= 64L * 1024 * 1024;
+        if (!Minimized && quiet < (background || burst ? 9000 : 20000)) return idleCleanup;
+        bool images = Minimized && readingGraphics?.CanReduce == true;
+        bool collect = lastReclaim == 0 || images ||
+            now - lastReclaim >= (burst ? 20000 : 60000) && GC.GetTotalAllocatedBytes() - allocatedAtReclaim >= 16 * 1024 * 1024;
+        bool release = background && !returnedPages && (returnedAt == 0 || now - returnedAt >= 60000);
+        if (!collect && !release) return idleCleanup;
+        if (collect)
+        {
+            lastReclaim = now;
+            allocatedAtReclaim = GC.GetTotalAllocatedBytes();
+        }
+        idleCleanup = ReleaseAsync(lastInteraction, images, collect, release);
+        return idleCleanup;
+    }
+
+    async Task ReleaseAsync(long interaction, bool images, bool collect, bool release)
+    {
+        if (images && readingGraphics != null) await readingGraphics.SleepImages(true);
+        if (lastInteraction != interaction || BusyForCleanup) return;
+        if (collect)
+        {
+            await Task.Run(async () =>
+            {
+                try { vault.ReleaseIdleCache(); }
+                catch (Microsoft.Data.Sqlite.SqliteException) { return; }
+                if (lifetime.IsCancellationRequested || lastInteraction != interaction) return;
+                GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                // WPF resources may still be waiting for finalization. Never
+                // wait for finalizers on the UI thread.
+                var info = GC.GetGCMemoryInfo();
+                if (info.FinalizationPendingCount > 48 && info.HeapSizeBytes > 8 * 1024 * 1024)
+                {
+                    await Task.Delay(1200).ConfigureAwait(false);
+                    if (lifetime.IsCancellationRequested || lastInteraction != interaction || running || closing) return;
+                    GC.Collect(GC.MaxGeneration, GCCollectionMode.Aggressive, blocking: true, compacting: true);
+                }
+                const int HeapOptimizeResources = 3;
+                var settings = new HeapOptimization { Version = 1 };
+                _ = HeapSetInformation(IntPtr.Zero, HeapOptimizeResources, ref settings, (nuint)Marshal.SizeOf<HeapOptimization>());
+            });
+        }
+        if (!release || lastInteraction != interaction || BusyForCleanup || !Minimized && ReadingActive) return;
+        // Yield resident pages once per background period, at most once a
+        // minute. This affects residency only. No quotas or repeated eviction
+        // during sync, and no loss of selection, draft state or cached mail.
+        returnedAt = Environment.TickCount64;
+        returnedPages = true;
+        _ = K32EmptyWorkingSet(GetCurrentProcess());
+    }
 
     partial void StartServices()
     {
         syncer = new Synchronizer(vault);
+        autoRead.Tick += AutoReadTick;
         if (TestMode)
             return;
-        autoRead.Tick += AutoReadTick;
-        heartbeat.Tick += Heartbeat;
+        PreviewMouseDown += (_, _) => NoteActivity();
+        PreviewMouseWheel += (_, _) => NoteActivity();
+        PreviewKeyDown += (_, _) => NoteActivity();
+        Activated += (_, _) => NoteActivity();
+        Activated += (_, _) => ScheduleSeen();
+        Deactivated += (_, _) => { autoRead.Stop(); NoteActivity(); };
         flushDelay.Tick += (_, _) => { flushDelay.Stop(); _ = RunSync(false, false); };
         NetworkChange.NetworkAvailabilityChanged += Availability;
-        heartbeat.Start();
+        StartHousekeeping();
         if (!prefs.Offline && accounts.Count > 0)
             _ = RunSync(true, false);
         CheckPackage(false);
+    }
+
+    internal void StartHousekeeping()
+    {
+        if (heartbeat.IsEnabled) return;
         nextUpdate = Now + 86400;
+        heartbeat.Tick += Heartbeat;
+        heartbeat.Start();
     }
     partial void StopServices()
     {
         closing = true;
+        StopReading();
         network.Cancel();
         if (!TestMode && readyUpdate is { } update)
         {
@@ -57,6 +151,12 @@ public sealed partial class MainWindow
     }
     partial void BeforeClose(CancelEventArgs e)
     {
+        if (applyingSelection)
+        {
+            e.Cancel = true;
+            Toast(L("Finish updating the selected messages before closing.", "انتظر اكتمال تحديث الرسائل المحددة قبل الإغلاق."));
+            return;
+        }
         if (closing)
             return;
         foreach (var compose in OwnedWindows.OfType<Window>().Where(w => w is IDraftWindow).OfType<IDraftWindow>().ToList())
@@ -93,10 +193,11 @@ public sealed partial class MainWindow
     }
     void Heartbeat(object? sender, EventArgs e)
     {
-        if (closing)
+        if (closing || applyingSelection)
             return;
         try
         {
+            _ = ReclaimIdle(Environment.TickCount64);
             if (Now >= nextWake)
             {
                 nextWake = Now + 25;
@@ -207,7 +308,7 @@ public sealed partial class MainWindow
                     nextFill = Now + 20;
                 }
             }
-            if (page == Page.Mail)
+            if (page == Page.Mail && !applyingSelection && SelectedCount <= 1)
             {
                 if (changes > 0 || vault.HasDue() || issues > 0 || manual)
                     Reload(Selected?.Id);
@@ -359,15 +460,8 @@ public sealed partial class MainWindow
     }
     void AutoReadTick(object? sender, EventArgs e)
     {
-        autoRead.Stop();
-        if (page != Page.Mail || Selected == null || Selected.Read || Selection.Length != 1 || !IsActive || WindowState == WindowState.Minimized)
-            return;
-        var m = Selected;
-        vault.Modify(m.Id, Change.Read, "1");
-        m.Read = true;
-        messages.Items.Refresh();
-        DrawFolders();
-        QueueSync();
+        try { MarkViewed(ReadingActive); }
+        catch (Exception ex) when (ex is not OutOfMemoryException) { Toast(Problems.Describe(ex)); }
     }
     partial void CheckOrganizerReminders();
     partial void CheckPackage(bool manual);

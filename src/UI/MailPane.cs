@@ -1,14 +1,29 @@
 using System.Windows.Shapes;
+using System.Collections.Specialized;
+using System.ComponentModel;
 
 namespace LockedIn;
+
+internal sealed class InboxRows : ObservableCollection<Letter>
+{
+    internal void Replace(List<Letter> page, int count)
+    {
+        CheckReentrancy();
+        Items.Clear();
+        for (int i = 0; i < count; i++) Items.Add(page[i]);
+        OnPropertyChanged(new PropertyChangedEventArgs(nameof(Count)));
+        OnPropertyChanged(new PropertyChangedEventArgs("Item[]"));
+        OnCollectionChanged(new NotifyCollectionChangedEventArgs(NotifyCollectionChangedAction.Reset));
+    }
+}
 
 public sealed partial class MainWindow
 {
     internal ListBox messages = null!;
     internal Letter? Selected => messages?.SelectedItem as Letter;
     internal Letter[] Selection => messages?.SelectedItems.Cast<Letter>().ToArray() ?? [];
-    internal readonly ObservableCollection<Letter> rows = [];
-    Border folderHost = null!, listHost = null!, readerHost = null!, emptyList = null!;
+    internal readonly InboxRows rows = [];
+    Border folderHost = null!, listHost = null!, listHeader = null!, readerHost = null!, emptyList = null!;
     Button nextPage = null!;
     internal ScrollViewer? folderScroll;
     int listGeneration, readerGeneration;
@@ -21,6 +36,9 @@ public sealed partial class MainWindow
 
     void BuildMail()
     {
+        StopReading();
+        folderLayout = null;
+        folderEntries.Clear();
         ++readerGeneration;
         autoRead.Stop();
         if (messages != null)
@@ -98,10 +116,26 @@ public sealed partial class MainWindow
         split.DragCompleted += (_, _) => { end(); vault.Save(prefs); };
         return split.Named(vertical ? L("Resize columns", "تغيير عرض الأعمدة") : L("Resize rows", "تغيير ارتفاع الصفوف"));
     }
-    void DrawFolders()
+    sealed record FolderSnapshot(Dictionary<(string, string), long> Counts, Dictionary<string, List<FolderInfo>> Folders);
+    FolderSnapshot? folderLayout;
+    readonly List<Action<Dictionary<(string, string), long>>> folderEntries = [];
+    FolderSnapshot ReadFolders(string[] ids) => new(vault.Counts(), ids.ToDictionary(id => id, vault.FolderList));
+    string[] FolderAccounts() => accounts.Select(a => a.Id).Append(Ids.Local).ToArray();
+    void DrawFolders(bool force = false, FolderSnapshot? snapshot = null)
     {
         if (folderHost == null || !ShowMailFolders)
             return;
+        snapshot ??= ReadFolders(FolderAccounts());
+        if (!force && folderLayout is { } previous && folderHost.Child != null &&
+            previous.Folders.Keys.SequenceEqual(snapshot.Folders.Keys) &&
+            previous.Folders.All(pair => pair.Value.SequenceEqual(snapshot.Folders[pair.Key])))
+        {
+            foreach (var update in folderEntries) update(snapshot.Counts);
+            folderLayout = snapshot;
+            return;
+        }
+        folderLayout = snapshot;
+        folderEntries.Clear();
         double prior = folderScroll?.VerticalOffset ?? 0;
         var content = new DockPanel();
         var bottom = V(Line().Space(10, 0, 10, 5));
@@ -112,7 +146,7 @@ public sealed partial class MainWindow
         bottom.Children.Add(add);
         bottom.DockAt(content, Dock.Bottom);
         var stack = V().Space(7, 3, 3, 7);
-        var counts = vault.Counts();
+        var counts = snapshot.Counts;
         void Header(string id, string text, bool favorite = false)
         {
             bool collapsed = prefs.Collapsed.Contains(id);
@@ -120,7 +154,7 @@ public sealed partial class MainWindow
             Icon(collapsed ? (Arabic ? "\uE76B" : Arrow) : Down, 11, "Muted").Pos(g);
             Txt(text, 14, "Text", true).Space(4, 0, 2, 0).Pos(g, 1);
             var b = new Button { Content = g, Padding = new Thickness(0), Height = 35, HorizontalContentAlignment = HorizontalAlignment.Stretch }.Hint(text);
-            b.Click += (_, _) => { if (!prefs.Collapsed.Remove(id)) prefs.Collapsed.Add(id); vault.Save(prefs); DrawFolders(); };
+            b.Click += (_, _) => { if (!prefs.Collapsed.Remove(id)) prefs.Collapsed.Add(id); vault.Save(prefs); DrawFolders(true); };
             var row = Cols(-2);
             b.Pos(row);
             if (!favorite)
@@ -133,37 +167,84 @@ public sealed partial class MainWindow
             }
             stack.Children.Add(row);
         }
-        void Entry(string id, string name, bool favorite = false)
+        void Entry(string id, string name, FavoriteRow? shortcut = null)
         {
-            bool active = account == id && folder == name && term == "" && (!favorite || id == Ids.All);
-            var title = Folders.Title(name.Split('/').Last());
+            bool favorite = shortcut != null;
+            var title = shortcut?.Label ?? FolderLeaf(name);
             var row = Cols(26, -2, -1);
-            var nested = Math.Min(4, name.Count(c => c == '/'));
+            var nested = favorite ? 0 : Math.Min(4, name.Count(c => c == '/'));
             row.Margin = new Thickness(18 + nested * 12, 0, 10, 0);
-            var glyph = Icon(Folders.Glyph(name), 16, active ? "AccentText" : "Muted");
+            var glyph = Icon(Folders.Glyph(name), 16, "Muted");
             glyph.Pos(row);
-            var caption = Txt(title, 14, active ? "Text" : "Text", active).Space(7, 0, 2, 0);
-            caption.Pos(row, 1);
-            if (counts.TryGetValue((id, name), out var n) && n > 0)
-                Txt(n > 9999 ? "9999+" : n.ToString(), 13, active ? "AccentText" : "Muted", active).Pos(row, 2);
+            var caption = Txt(title, 14, "Text");
+            bool detail = shortcut?.Detail.Length > 0;
+            if (detail)
+            {
+                var subtitle = Txt(shortcut!.Detail, 12, "Muted");
+                if (subtitle.Text.Contains('@'))
+                {
+                    subtitle.FlowDirection = FlowDirection.LeftToRight;
+                    subtitle.TextAlignment = Arabic ? TextAlignment.Right : TextAlignment.Left;
+                }
+                var labels = V(caption, subtitle).Space(7, 0, 3, 0);
+                labels.VerticalAlignment = VerticalAlignment.Center;
+                labels.Pos(row, 1);
+            }
+            else caption.Space(7, 0, 2, 0).Pos(row, 1);
+            var badge = Txt("", 13, "Muted").Pos(row, 2);
             var b = new Button
             {
                 Content = row,
-                Height = prefs.Density == Density.Compact ? 29 : 34,
+                Height = (prefs.Density == Density.Compact ? 29 : 34) + (detail ? 15 : 0),
+                Tag = shortcut?.Item,
                 HorizontalContentAlignment = HorizontalAlignment.Stretch,
-                Background = active ? B("Selected") : Brushes.Transparent,
                 Padding = new Thickness(0)
             }
                 .Hint(AccountTitle(id) + " · " + Folders.Title(name));
-            b.Click += (_, _) => OpenFolder(id, name);
-            var fav = new Favorite(id, name);
-            var starred = prefs.Favorites.Contains(fav);
-            List<Control> menu = [Item(starred?L("Remove from Favorites","إزالة من المفضلة"):L("Add to Favorites","إضافة إلى المفضلة"),
-                ()=>{if(!prefs.Favorites.Remove(fav))prefs.Favorites.Add(fav);vault.Save(prefs);DrawFolders();},starred?"\uE8D9":StarIcon)];
-            if (id != Ids.All && !Folders.Virtual(name) && !Folders.Standard.Contains(name))
-                menu.Add(Item(L("New subfolder", "مجلد فرعي جديد"), () => NewFolder(id, name), "\uE8F4"));
-            menu.Add(Item(L("Search this folder", "البحث في هذا المجلد"), () => { OpenFolder(id, name); search.Text = "folder:\"" + name + "\" "; search.Focus(); search.CaretIndex = search.Text.Length; }, SearchIcon));
-            b.ContextMenu = MenuOf(menu.ToArray());
+            if (shortcut != null)
+            {
+                string label = title + " · " + (detail ? shortcut.Detail : AccountTitle(id));
+                string hint = shortcut.Item.Label == null ? label : label + "\n" + Folders.Title(name);
+                b.Named(label).Hint(hint);
+                b.PreviewKeyDown += (_, e) =>
+                {
+                    if (e.Key != Key.F2 || !prefs.Shortcuts || Keyboard.Modifiers != ModifierKeys.None) return;
+                    e.Handled = true;
+                    FavoriteEditor(shortcut.Item).ShowDialog();
+                };
+            }
+            b.Click += (_, _) => OpenFolder(id, name, favorite: favorite);
+            bool? highlighted = null;
+            long previousCount = -1;
+            void Update(Dictionary<(string, string), long> state)
+            {
+                bool active = account == id && folder == name && term == "" && (id == Ids.All || favorite == favoriteSelected);
+                if (active != highlighted)
+                {
+                    b.Background = active ? B("Selected") : Brushes.Transparent;
+                    glyph.Foreground = badge.Foreground = B(active ? "AccentText" : "Muted");
+                    caption.FontWeight = badge.FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal;
+                    highlighted = active;
+                }
+                long count = state.GetValueOrDefault((id, name));
+                if (count != previousCount)
+                    badge.Text = count <= 0 ? "" : count > 9999 ? "9999+" : count.ToString();
+                previousCount = count;
+            }
+            Update(counts);
+            folderEntries.Add(Update);
+            // Build menu items only when requested, even with hundreds of folders.
+            b.ContextMenu = new ContextMenu();
+            b.ContextMenuOpening += (_, _) =>
+            {
+                var menu = b.ContextMenu;
+                menu.FlowDirection = Direction;
+                menu.Items.Clear();
+                AddFavoriteActions(menu, id, name, favorite);
+                if (id != Ids.All && !Folders.Virtual(name) && !Folders.Standard.Contains(name))
+                    menu.Items.Add(Item(L("New subfolder", "مجلد فرعي جديد"), () => NewFolder(id, name), "\uE8F4"));
+                menu.Items.Add(Item(L("Search this folder", "البحث في هذا المجلد"), () => { OpenFolder(id, name); search.Text = "folder:\"" + name + "\" "; search.Focus(); search.CaretIndex = search.Text.Length; }, SearchIcon));
+            };
             if (Folders.Destinations.Contains(name) || !Folders.Standard.Contains(name) && !Folders.Virtual(name))
             {
                 b.AllowDrop = true;
@@ -178,19 +259,17 @@ public sealed partial class MainWindow
         }
         Header("$favorites", L("Favorites", "المفضلة"), true);
         if (!prefs.Collapsed.Contains("$favorites"))
-        foreach (var fav in prefs.Favorites)
-            if (fav.Account is Ids.All or Ids.Local || accounts.Any(a => a.Id == fav.Account))
-                Entry(fav.Account, fav.Folder, true);
+            foreach (var shortcut in FavoriteRows())
+                Entry(shortcut.Item.Account, shortcut.Item.Folder, shortcut);
         stack.Children.Add(Line().Space(10, 10, 10, 7));
-        var ids = accounts.Select(a => a.Id).Append(Ids.Local);
-        foreach (var id in ids)
+        foreach (var id in snapshot.Folders.Keys)
         {
             Header(id, AccountTitle(id));
             if (!prefs.Collapsed.Contains(id))
             {
                 foreach (var f in Folders.Standard)
                     Entry(id, f);
-                foreach (var f in vault.FolderList(id).Where(f => !Folders.Standard.Contains(f.Name) && !Folders.Virtual(f.Name)))
+                foreach (var f in snapshot.Folders[id].Where(f => !Folders.Standard.Contains(f.Name) && !Folders.Virtual(f.Name)))
                     Entry(id, f.Name);
             }
             stack.Children.Add(new Border { Height = 9 });
@@ -201,7 +280,7 @@ public sealed partial class MainWindow
         if (prior > 0)
             folderScroll.ScrollToVerticalOffset(prior);
     }
-    bool CanDrop(DragEventArgs e, string id) => e.Data.GetDataPresent("LockedIn.MessageIds", false) && Selection.Length > 0 &&
+    bool CanDrop(DragEventArgs e, string id) => expanded == null && e.Data.GetDataPresent("LockedIn.MessageIds", false) && Selection.Length > 0 &&
         Selection.All(m => m.Folder is not (Folders.Outbox or Folders.Drafts) && (id == Ids.All || m.Account == id));
     void NewFolder(string id, string prefix)
     {
@@ -217,8 +296,11 @@ public sealed partial class MainWindow
             QueueSync();
         });
     }
-    internal void OpenFolder(string id, string name, bool keepSearch = false)
+    internal void OpenFolder(string id, string name, bool keepSearch = false, bool favorite = false)
     {
+        StopReading();
+        favoriteSelected = favorite;
+        suppressReadId = 0;
         account = id;
         folder = name;
         other = false;
@@ -244,20 +326,47 @@ public sealed partial class MainWindow
             changing = false;
         }
         BuildList();
+        if (folderLayout != null)
+            foreach (var update in folderEntries) update(folderLayout.Counts);
         Reload();
         EmptyReading();
         UpdateActions();
     }
     void BuildList()
     {
+        StopReading();
+        expanded = null;
+        moreAvailable = false;
         ++listGeneration;
+        // Keep the same virtualizing panel and its realized row containers when
+        // switching folders, search or tabs. A layout change owns a new listHost.
+        if (listHost.Child != null && messages?.ItemsSource == rows)
+        {
+            changing = true;
+            try { messages.UnselectAll(); }
+            finally { changing = false; }
+            dragStart = null;
+            messages.IsEnabled = false;
+            messages.ContextMenu?.Items.Clear();
+            listHeader.Child = BuildListHeader();
+            UpdateActions();
+            return;
+        }
+        matchAll = null;
+        clearBulk = null;
         if (messages != null)
         {
             messages.SelectionChanged -= SelectionChanged;
             messages.ItemsSource = null;
         }
         var p = Rows(48, -2, -1);
-        var header = Cols(-2, -1).Pos(p);
+        listHeader = new Border { Child = BuildListHeader() }.Pos(p);
+        Line().Pos(p).VerticalAlignment = VerticalAlignment.Bottom;
+        BuildListBody(p);
+    }
+    Grid BuildListHeader()
+    {
+        var header = Cols(-2, -1);
         header.Margin = new Thickness(8, 1, 5, 0);
         if (prefs.Focused && folder == Folders.Inbox && term == "")
         {
@@ -281,13 +390,16 @@ public sealed partial class MainWindow
         else
             Txt(term == "" ? Folders.Title(folder) : L("Search results", "نتائج البحث"), 16, "Text", true).Space(8, 0, 1, 0).Pos(header);
         var actions = H().Pos(header, 1);
-        actions.Children.Add(IB("\uE8B3", L("Select all loaded messages", "تحديد كل الرسائل المحمّلة"), SelectLoaded, 15, 30));
+        actions.Children.Add(SelectionControl());
         Button filters = null!, sorting = null!;
         filters = IB("\uE71C", L("Filter", "تصفية"), () => PopupMenu(filters, FilterItems()), 16, 32, filter == Filter.All ? "Text" : "AccentText");
         sorting = IB("\uE8CB", L("Sort", "فرز"), () => PopupMenu(sorting, SortItems()), 16, 32);
         actions.Children.Add(filters);
         actions.Children.Add(sorting);
-        Line().Pos(p).VerticalAlignment = VerticalAlignment.Bottom;
+        return header;
+    }
+    void BuildListBody(Grid p)
+    {
         messages = new ListBox
         {
             SelectionMode = SelectionMode.Extended,
@@ -296,6 +408,10 @@ public sealed partial class MainWindow
             AllowDrop = true,
             Margin = new Thickness(1, 0, 1, 2)
         }.Named(L("Message list", "قائمة الرسائل"));
+        messages.ItemContainerStyle = (Style)FindResource("InboxItem");
+        VirtualizingPanel.SetCacheLength(messages, new VirtualizationCacheLength(0.25, 0.5));
+        VirtualizingPanel.SetCacheLengthUnit(messages, VirtualizationCacheLengthUnit.Page);
+        messages.IsEnabled = false;
         messages.SelectionChanged += SelectionChanged;
         messages.MouseDoubleClick += (_, e) => { if (Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject) != null) OpenSelected(); };
         messages.PreviewMouseRightButtonDown += (_, e) =>
@@ -320,7 +436,7 @@ public sealed partial class MainWindow
         messages.PreviewMouseLeftButtonDown += (_, e) => dragStart = Ancestor<ListBoxItem>(e.OriginalSource as DependencyObject) != null ? e.GetPosition(messages) : null;
         messages.MouseMove += (_, e) =>
         {
-            if (e.LeftButton == MouseButtonState.Pressed && dragStart is Point start && (e.GetPosition(messages) - start).Length > 8 && Selection.Length > 0)
+            if (expanded == null && e.LeftButton == MouseButtonState.Pressed && dragStart is Point start && (e.GetPosition(messages) - start).Length > 8 && messages.SelectedItems.Count > 0)
             {
                 dragStart = null;
                 var data = new DataObject("LockedIn.MessageIds", Selection.Select(x => x.Id).ToArray());
@@ -339,6 +455,17 @@ public sealed partial class MainWindow
         emptyList = new Border().Pos(p, 0, 1);
         nextPage = Btn(L("Load more", "تحميل المزيد"), () => Reload(null, true), Down).Space(6, 3, 6, 5).Pos(p, 0, 2);
         nextPage.Visibility = Visibility.Collapsed;
+        matchAll = Btn(L("Select all matching messages", "تحديد كل الرسائل المطابقة"),
+            () => _ = Dialogs.GuardAsync(this, SelectMatching), CheckMark, false, "AccentText").Space(6, 3, 6, 5).Pos(p, 0, 2);
+        matchAll.Foreground = B("AccentText");
+        matchAll.Name = "SelectAllMatching";
+        matchAll.Hint(L("Include matching mail on other pages and in grouped conversations on this PC.",
+            "تضمين الرسائل المطابقة في الصفحات الأخرى والمحادثات المجمعة على هذا الجهاز."));
+        matchAll.Visibility = Visibility.Collapsed;
+        clearBulk = Btn("", () => messages.UnselectAll()).Space(6, 3, 6, 5).Pos(p, 0, 2);
+        clearBulk.Name = "ClearMailSelection";
+        clearBulk.Foreground = B("AccentText");
+        clearBulk.Visibility = Visibility.Collapsed;
         listHost.Child = p;
     }
     Control[] FilterItems() => Enum.GetValues<Filter>().Select(f => Item(f switch
@@ -367,31 +494,62 @@ public sealed partial class MainWindow
     async Task LoadList(long? select, bool more)
     {
         int generation = ++listGeneration;
-        var q = new MailQuery(account, term.Length > 0 ? Folders.All : folder, prefs.Focused && term == "" ? other : null,
-            term, filter, sort, prefs.Threads, more ? rows.Count : 0, 151);
+        int revision = selectionRevision;
+        var q = ActiveQuery(more ? rows.Count : 0);
+        int limit = !more && select.HasValue ? Math.Clamp(rows.Count, 150, 1999) : 150;
+        q = q with { Limit = limit + 1 };
         nextPage.IsEnabled = false;
         try
         {
-            var records = await Task.Run(() => vault.List(q), lifetime.Token);
+            var ids = !more && ShowMailFolders ? FolderAccounts() : null;
+            var (records, snapshot) = await Task.Run(() => (vault.List(q), ids == null ? null : ReadFolders(ids)), lifetime.Token);
             if (generation != listGeneration || page != Page.Mail || lifetime.IsCancellationRequested)
                 return;
+            // A user may have moved to another message while sync was reading
+            // the cache. Never restore an obsolete selection over that click.
+            if (!more && revision != selectionRevision)
+            {
+                if (SelectedCount > 1)
+                {
+                    nextPage.IsEnabled = true;
+                    if (snapshot != null) DrawFolders(snapshot: snapshot);
+                    return;
+                }
+                select = Selected?.Id;
+            }
             changing = true;
-            if (!more)
-                rows.Clear();
-            foreach (var m in records.Take(150))
-                rows.Add(m);
-            nextPage.ShowIf(records.Count > 150);
+            int count = Math.Min(limit, records.Count);
+            bool resetScroll = !more && !messages.IsEnabled && !applyingSelection;
+            bool same = !more && messages.IsEnabled && count == rows.Count;
+            for (int i = 0; same && i < count; i++)
+                same = rows[i] == records[i];
+            bool keepReader = !more && select.HasValue && Selected is { } open && open.Id == select &&
+                messages.SelectedItems.Count == 1 && expanded == null &&
+                (same || records.FindIndex(0, count, m => m.Id == open.Id && m == (open with { Read = m.Read })) >= 0);
+            if (more)
+            {
+                for (int i = 0; i < count; i++) rows.Add(records[i]);
+            }
+            else if (!same)
+                rows.Replace(records, count);
+            messages.IsEnabled = true;
+            moreAvailable = records.Count > limit;
             nextPage.IsEnabled = true;
             emptyList.ShowIf(rows.Count == 0);
             if (rows.Count == 0)
                 emptyList.Child = BlankList();
-            if (!more && select.HasValue)
-                messages.SelectedItem = rows.FirstOrDefault(m => m.Id == select);
+            if (!more && (!keepReader || !same))
+            {
+                messages.UnselectAll();
+                if (select.HasValue) messages.SelectedItem = rows.FirstOrDefault(m => m.Id == select);
+            }
+            if (resetScroll && rows.Count > 0) messages.ScrollIntoView(Selected ?? rows[0]);
             changing = false;
-            if (!more)
+            if (!more && !keepReader)
                 OnSelection();
-            if (!more)
-                DrawFolders();
+            if (!more && snapshot != null)
+                DrawFolders(snapshot: snapshot);
+            UpdateSelectionControl();
             UpdateActions();
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -399,6 +557,12 @@ public sealed partial class MainWindow
             if (generation == listGeneration)
             {
                 changing = false;
+                if (!messages.IsEnabled)
+                {
+                    rows.Clear();
+                    messages.IsEnabled = true;
+                    UpdateSelectionControl();
+                }
                 nextPage.IsEnabled = true;
                 if (!lifetime.IsCancellationRequested)
                     Toast(Problems.Describe(ex));
@@ -408,12 +572,19 @@ public sealed partial class MainWindow
     void SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         if (!changing)
+        {
             OnSelection();
+            if (SelectedCount == 1) AnimateRow();
+        }
     }
     void OnSelection()
     {
-        autoRead.Stop();
-        ++readerGeneration;
+        StopReading();
+        selectionRevision++;
+        expanded = null;
+        if (Selected?.Id != suppressReadId || messages.SelectedItems.Count != 1)
+            suppressReadId = 0;
+        UpdateSelectionControl();
         UpdateActions();
         if (Selected == null || messages.SelectedItems.Count != 1)
         {
@@ -423,13 +594,6 @@ public sealed partial class MainWindow
         if (prefs.Pane == Pane.Off)
             return;
         ShowReader(Selected, readerGeneration);
-    }
-    void SelectLoaded()
-    {
-        if (messages.SelectedItems.Count == rows.Count)
-            messages.UnselectAll();
-        else
-            messages.SelectAll();
     }
     void OpenSelected()
     {
@@ -458,10 +622,15 @@ public sealed partial class MainWindow
     {
         if (readerHost == null || prefs.Pane == Pane.Off)
             return;
-        int count = messages?.SelectedItems.Count ?? 0;
+        int count = SelectedCount;
+        if (count > 1)
+        {
+            MultipleSelection(count);
+            return;
+        }
         bool fresh = accounts.Count == 0 && count == 0 && rows.Count == 0 && account is Ids.All or Ids.Local && term == "" && folder == Folders.Inbox;
-        var title = count > 1 ? L($"{count} selected", $"تم تحديد {count}") : fresh ? L("Welcome to LockedIn", "مرحبًا بك في LockedIn") : L("Select an item to read", "حدد عنصرًا لقراءته");
-        var sub = count > 1 ? L("Choose an action from the ribbon.", "اختر إجراء من الشريط.") : fresh ?
+        var title = fresh ? L("Welcome to LockedIn", "مرحبًا بك في LockedIn") : L("Select an item to read", "حدد عنصرًا لقراءته");
+        var sub = fresh ?
             L("Connect an email account or open mail from this computer.", "اربط حساب بريد إلكتروني أو افتح بريدًا من هذا الكمبيوتر.") : L("Nothing is selected", "لم يتم تحديد أي شيء");
         var center = V(Envelope().Space(0, 0, 0, 9), Txt(title, 21, "Text", true, true), Txt(sub, 14, "Muted", false, true).Space(4, 7, 4, 5));
         center.MaxWidth = 370;

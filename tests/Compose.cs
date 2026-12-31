@@ -58,6 +58,7 @@ internal static partial class Program
         main.CancelOutbox(draft);
         Await(main.CurrentQuery);
         Check(main.vault.LetterById(draft)?.Folder == Folders.Drafts, "Undo restores the offline draft");
+        ComposeWorkflow(main, a, note);
         var safe = SafeContent.Parse("""<p><a href="https://example.invalid">site</a></p><img src="https://tracker.invalid/x"><iframe></iframe>""");
         var document = RichMail.Render(main, safe, []);
         var link = ((Paragraph)document.Blocks.FirstBlock!).Inlines.OfType<Hyperlink>().Single();
@@ -71,6 +72,78 @@ internal static partial class Program
         OtherViews(main);
         main.Close();
         Pump();
+    }
+    static void ComposeWorkflow(MainWindow main, Account account, string file)
+    {
+        var prefs = main.prefs;
+        var second = new Account { Email = "other@example.invalid", Provider = Provider.Google };
+        var signatures = prefs.Signatures;
+        var templates = prefs.Templates;
+        var accounts = main.accounts;
+        main.accounts = [..accounts, second];
+        prefs.Signatures = [new Snippet("1", "Personal", "Personal closing", account.Id, true),
+            new Snippet("2", "Team", "Team closing", second.Id, true), new Snippet("3", "Short", "With thanks", Ids.All)];
+        prefs.Templates = [new Snippet("1", "Intro", "A short note مرحبًا")];
+        try
+        {
+            var draft = new Composition { Account = account.Id, From = account.Address, Subject = "Autosaved", To = "demo@example.invalid" };
+            var compose = Invisible(new ComposeWindow(main, draft, 0));
+            string Body() => RichMail.Text(compose.editor.Document);
+            Check(Body().Contains("Personal closing") && !Body().Contains("Team closing") && compose.DraftId == 0,
+                "new mail uses only the selected account's default signature and starts without a stored draft");
+            var from = Named<ComboBox>(compose, "From");
+            from.SelectedItem = second.Address;
+            Pump();
+            Check(Body().Contains("Team closing") && !Body().Contains("Personal closing") && draft.Account == second.Id,
+                "switching sender replaces the automatically inserted signature");
+            from.SelectedItem = account.Address;
+            Pump();
+            var content = compose.editor.Document;
+            compose.editor.CaretPosition = content.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
+            static void Use(Control[] options, string name)
+            {
+                var item = options.OfType<MenuItem>().Single(i => i.Header.ToString() == name);
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent, item));
+                Pump();
+            }
+            Use(compose.Templates(), "Intro");
+            Use(compose.Signatures(), "Short");
+            Check(Body().Contains("A short note مرحبًا") && Body().Contains("With thanks") &&
+                Body().Split("Personal closing").Length == 2 && !Body().Contains("Team closing"),
+                "a bilingual template and manual signature coexist with one default signature");
+            compose.ReceiveDrop(new DataObject(DataFormats.Text, "unrelated text"));
+            Check(draft.Files.Count == 0, "non-file drag data cannot insert an attachment");
+            compose.ReceiveDrop(new DataObject(DataFormats.FileDrop, new[] {file}));
+            Check(draft.Files.Count == 1 && !draft.Files[0].Inline &&
+                draft.Files.Single().Data.AsSpan().SequenceEqual(File.ReadAllBytes(file)),
+                "Windows file-drop data attaches the expected bytes");
+            compose.subject.Text = "Saved after a pause";
+            var started = System.Diagnostics.Stopwatch.StartNew();
+            while (compose.DraftId == 0 && started.ElapsedMilliseconds < 6000)
+                Await(System.Threading.Tasks.Task.Delay(50));
+            long id = compose.DraftId;
+            Check(id != 0 && main.vault.Draft(id) is { Subject: "Saved after a pause", Files.Count: 1 } saved &&
+                saved.Plain.Contains("مرحبًا") && saved.Account == account.Id,
+                "real two-second autosave persists sender, attachment, template and signature without a Save click");
+            Press(Named<Button>(compose, "Remove attachment"));
+            compose.subject.Text = "Final edit before closing";
+            compose.Close();
+            Pump();
+            var final = main.vault.Draft(id)!;
+            Check(final.Subject == "Final edit before closing" && final.Files.Count == 0 && main.vault.LetterById(id)?.Folder == Folders.Drafts,
+                "closing before the next autosave preserves the latest edit and attachment removal in the same draft");
+            var restored = Invisible(new ComposeWindow(main, final, id));
+            Check(RichMail.Text(restored.editor.Document).Split("Personal closing").Length == 2 && restored.subject.Text == final.Subject,
+                "reopened formatted draft keeps one signature without inserting a second copy");
+            restored.Close();
+            Pump();
+        }
+        finally
+        {
+            main.accounts = accounts;
+            prefs.Signatures = signatures;
+            prefs.Templates = templates;
+        }
     }
     static partial void OtherViews(MainWindow main);
 }

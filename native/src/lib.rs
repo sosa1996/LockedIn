@@ -3,13 +3,14 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 mod imap;
 mod text;
+mod webp;
 
 use std::{panic::catch_unwind, slice};
 use text::{Mode, normalize};
 
 #[unsafe(no_mangle)]
 pub extern "C" fn lockedin_abi() -> u32 {
-    1
+    2
 }
 
 /// Return a UTF-16 length, or -1 for invalid arguments or panic.
@@ -89,6 +90,49 @@ pub unsafe extern "C" fn lockedin_inventory(
     .unwrap_or(0)
 }
 
+/// Query the original size (high 16 bits width, low 16 bits height) with a
+/// null destination. Otherwise write a scaled BGRA image and return 1.
+/// Invalid sizes, unsupported data or a decode error return zero.
+///
+/// # Safety
+/// Input and any non-null output must be pinned, disjoint, initialized byte
+/// arrays of the specified lengths for this call. No pointers are retained.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lockedin_webp(
+    src: *const u8,
+    len: usize,
+    dst: *mut u8,
+    capacity: usize,
+    width: u32,
+    height: u32,
+) -> u32 {
+    if src.is_null() || !(20..=webp::MAX_BYTES).contains(&len) {
+        return 0;
+    }
+    catch_unwind(|| {
+        // SAFETY: caller pins the bounded input for this synchronous call.
+        let data = unsafe { slice::from_raw_parts(src, len) };
+        if dst.is_null() {
+            if capacity != 0 || width != 0 || height != 0 {
+                return 0;
+            }
+            return webp::dimensions(data).map_or(0, |(w, h)| ((w as u32) << 16) | h as u32);
+        }
+        if capacity == 0
+            || capacity > webp::MAX_OUTPUT
+            || width > 10_000
+            || height > 10_000
+            || width as usize * height as usize * 4 != capacity
+        {
+            return 0;
+        }
+        // SAFETY: managed code pins a separate, initialized output buffer.
+        let output = unsafe { slice::from_raw_parts_mut(dst, capacity) };
+        u32::from(webp::render(data, width as usize, height as usize, output).is_some())
+    })
+    .unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +159,34 @@ mod tests {
             assert_eq!(lockedin_inventory(null_mut(), 1, 1, 1, 1, null_mut(), 2), 0);
         }
         assert_eq!(dst, [42]);
+    }
+
+    #[test]
+    fn webp_checks_sizes_and_alpha_weighted_bgra() {
+        let mut input = Vec::new();
+        let rgba = [12, 22, 222, 255, 245, 155, 120, 0].repeat(8);
+        image_webp::WebPEncoder::new(&mut input)
+            .encode(&rgba, 4, 4, image_webp::ColorType::Rgba8)
+            .unwrap();
+        let mut dst = [42u8; 4];
+        // SAFETY: input and destination are separate live arrays. Invalid
+        // arguments below never specify a length larger than a real buffer.
+        unsafe {
+            assert_eq!(lockedin_webp(null(), 20, null_mut(), 0, 0, 0), 0);
+            assert_eq!(
+                lockedin_webp(input.as_ptr(), input.len(), null_mut(), 0, 0, 0),
+                0x40004
+            );
+            assert_eq!(
+                lockedin_webp(input.as_ptr(), input.len(), dst.as_mut_ptr(), 3, 1, 1),
+                0
+            );
+            assert_eq!(dst, [42; 4]);
+            assert_eq!(
+                lockedin_webp(input.as_ptr(), input.len(), dst.as_mut_ptr(), 4, 1, 1),
+                1
+            );
+        }
+        assert_eq!(dst, [222, 22, 12, 128]);
     }
 }

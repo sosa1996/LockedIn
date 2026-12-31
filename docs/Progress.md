@@ -34,3 +34,33 @@ Keep the verified test descriptions in the tests project as the source of truth.
 * Added Windows-protected setup for one Google mailbox. Exercised denial, a failed database transaction, identity checks, credential transfer, refresh and disconnect in temporary profiles. No private credential is in the app package or source. Microsoft registration still requires access to an Entra directory.
 * In 1.5, added a Microsoft-only build from a validated Entra application manifest. It uses the common authority for personal and organizational accounts and excludes local Google setup. Added checks for account reassignment, sign-in aliases, enterprise restrictions and missing mailboxes. The packaging test uses synthetic registration data. A real Microsoft registration and live acceptance tests are still required.
 * In 1.5.1, registered the desktop client for personal and organizational accounts, validated its eight delegated Microsoft Graph scopes and checked the Microsoft return addresses without signing in. Users can opt into primary calendar sync when adding a Microsoft account. Live mailbox acceptance and publisher verification remain open.
+* The 1.6.0 Google preview keeps the existing Microsoft registration. It adds a guided Google client link and optional primary calendar sync for both providers. Gmail and Calendar are enabled in the test project. Account chooser checks used no cookies or real grants. The Windows tests exercise adding and disconnecting a Gmail account alongside an existing Microsoft mailbox.
+
+## 2026-12-30 UTC
+
+* The 1.7.0 preview reuses the virtualized message list, retains the open message through unrelated refreshes and updates read status after displaying the selected item. Added motion-aware click feedback, a stable reading surface and a second selection action for cached matches across pages. Large read operations use a snapshot of IDs and one database transaction.
+* Restricted automatic external pictures to authenticated mail from the Safe Senders list. Added per-message control, a privacy switch, a separate bounded transport and simulated cancellation and rendering tests. Moved provider configuration out of the ordinary account picker. The test Google registration remains local to the prepared Windows profile.
+* Reduced attachment and Gmail response copies. Tuned application packaging and idle cache release. See the [performance record](Performance.md) for scope, observations and reproducible measurements. Live sign-in, mailbox synchronization, device-specific rendering and public Google approval require separate acceptance.
+
+### 1.7.1 preview
+
+* Fixed newsletter cells that lost images when a template set the text size to zero. The reader preserves supported backgrounds and removes generated borders from layout tables. Large off-screen photos use smaller previews and regain detail on scroll.
+* Verified Gmail and Microsoft messages can show pictures without maintaining a list. Other eligible messages offer **Show content**. Settings can require a Safe Senders entry or turn off automatic loading. The reader checks each message independently.
+* Added a bundled still WebP decoder and checked the native and fallback paths. The Rust build verifies a locked, local copy of the dependencies.
+* Repeated names in Favorites now show the account. Rename and reset operate on the shortcut stored on this PC. Tests cover restart, nested folders, separate message counts and Arabic layout.
+* Expanded the [Windows tests](Tests.md) to cover visible newsletter pixels, partial downloads, timed draft saves, signatures, file drop and privacy settings.
+
+### 1.7.2 preview
+
+* Kept **Show content** in the header after loading. Readers can hide and restore external content locally, switch supported dark-mode messages back to the original colors, or view the text.
+* Made sender and recipient fields selectable. Double-click an address to select it and press Ctrl+C to copy it.
+* Changed the two-second default to immediate marking once the active preview is available. The former profile format did not distinguish a chosen two-second wait from the default. Select two seconds again in Settings if preferred.
+* Preserved deep table layouts, small icon columns, badge text, heading sizes, line spacing, link decoration and rounded artwork in the [native reader](reader-jobs.png). Link confirmation and resource limits still apply.
+* Repeated the [Windows checks](Tests.md) and [idle measurements](Performance.md) with temporary profiles.
+
+### 1.7.3 preview
+
+* Placed one set of vector arrows beside the subject in the reading pane and pop-out. The two purple arrows reply, and the blue arrow forwards.
+* Added a [contact card](contact-card.png) to sender and recipient fields. The card displays three recent messages, with more mail and attachment filters available in the same mailbox. Drag selection, double-click selection and copying still work.
+* Restored link padding, corner radii, borders and table spacing in the [notification](notification.png) and [rewards newsletter](rewards.png) fixtures. Where eligible, old image references can use an HTTPS upgrade.
+* Reduced background memory use and measured the cost of resuming a message. See [Windows memory measurements](Performance.md) for resident memory, private commit and test limitations.

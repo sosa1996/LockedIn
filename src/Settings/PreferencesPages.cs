@@ -27,8 +27,15 @@ public sealed partial class MainWindow
         }
         void Privacy()
         {
-            Section(L("Email content", "محتوى البريد"), L("Remote images and tracking pixels stay blocked. Messages cannot run JavaScript. Links open only after you inspect and confirm the address.",
-                "تُحظر الصور البعيدة وبكسلات التتبع. لا تستطيع الرسائل تشغيل JavaScript. لا تفتح الروابط إلا بعد مراجعة العنوان وتأكيده."));
+            Section(L("Email content", "محتوى البريد"), L("Images can tell the hosting site your IP address and when you opened a message. Known tracking pixels stay blocked. Messages cannot run JavaScript.",
+                "قد يرى موقع الصور عنوان IP ووقت فتح الرسالة. تبقى بكسلات التتبع المعروفة محظورة. لا تستطيع الرسائل تشغيل JavaScript."));
+            var listed = Tick(L("Limit automatic pictures to my Safe Senders list", "قصر عرض الصور تلقائيًا على قائمة المرسلين الآمنين"), edit.ListedPicturesOnly, value => edit.ListedPicturesOnly = value);
+            listed.IsEnabled = edit.SafePictures;
+            Add(Tick(L("Show pictures and backgrounds in verified mail", "عرض الصور والخلفيات في الرسائل الموثّقة"), edit.SafePictures,
+                value => { edit.SafePictures = value; listed.IsEnabled = value; }), listed);
+            Add(Note(L("Gmail or Microsoft must verify the sender’s domain. If a message can’t be verified, choose Show content to load it once.",
+                "يجب أن يتحقق Gmail أو Microsoft من نطاق المرسل. إن تعذّر التحقق، اختر إظهار المحتوى لتحميلها مرة واحدة.")));
+            Add(ActionButton(L("Manage Safe Senders", "إدارة المرسلين الآمنين"), () => ShowSection("junk"), SettingsIcon));
             Section(L("Data on this device", "البيانات على هذا الجهاز"), L("The cache and search index are encrypted. Windows protects the key and credentials for your profile. Exported files and printouts are outside this protection. Never open an attachment you do not trust.",
                 "يتم تشفير الذاكرة المؤقتة وفهرس البحث. يحمي Windows المفتاح وبيانات الاعتماد لملفك. لا تشمل الحماية الملفات المصدرة أو المطبوعات. لا تفتح مرفقات غير موثوقة."));
             Add(Note(db.Engine));

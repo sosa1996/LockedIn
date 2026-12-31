@@ -13,14 +13,35 @@ public sealed partial class MainWindow
         MinHeight = 38, MaxLength = 513, Padding = new Thickness(8, 6, 8, 6)
     };
 
-    // Publisher-only configuration window. Never runs the mail service or a browser.
+    static Button GoogleClientLink(Sheet sheet, DesktopClient registration, Action<string>? launch)
+    {
+        ProviderOptions.ValidateClient(Provider.Google, registration.Id);
+        var project = registration.Id.Split('-')[0];
+        var url = "https://console.cloud.google.com/auth/clients/" + Uri.EscapeDataString(registration.Id) +
+            (project.Length > 0 && project.All(char.IsAsciiDigit) ? "?project=" + project : "");
+        var button = Outline(L("Open the Google desktop client", "فتح عميل Google لسطح المكتب"), () =>
+        {
+            try
+            {
+                if (launch == null)
+                    Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+                else
+                    launch(url);
+            }
+            catch (Exception ex) { sheet.Warn(Problems.Describe(ex)); }
+        }, "\uE8A7");
+        button.Name = "OpenOwnerGoogle";
+        return button;
+    }
+
+    // Publisher-only configuration window. It never runs the mail service.
     // The next normal Google sign-in moves this value into the verified mailbox.
-    internal static Sheet PrepareGoogleDialog(Vault db)
+    internal static Sheet PrepareGoogleDialog(Vault db, Action<string>? launch = null)
     {
         var registration = DesktopClient.Bundled(Provider.Google);
         if (!DesktopClient.GoogleMailboxOnly || registration == null)
             throw new InvalidOperationException();
-        var sheet = new Sheet(null, L("LockedIn · Google setup", "LockedIn · إعداد Google"), 464,
+        var sheet = new Sheet(null, L("LockedIn · Google app owner setup", "LockedIn · إعداد مالك تطبيق Google"), 464,
             L("Save on this PC", "حفظ على هذا الجهاز"));
         if (DesktopClient.HasGoogleSetup(db) || db.Accounts().Any(a => a.Provider == Provider.Google && a.ClientId == registration.Id))
         {
@@ -30,8 +51,11 @@ public sealed partial class MainWindow
             return sheet;
         }
         var key = OwnerCredentialField();
-        sheet.Add(Note(L("One-time setup for the app owner. This window saves the Google desktop credential for one mailbox on this PC.",
-                "إعداد لمرة واحدة لمالك التطبيق. تحفظ هذه النافذة بيانات تطبيق Google لسطح المكتب لصندوق بريد واحد على هذا الجهاز.")).Space(0, 0, 0, 10),
+        sheet.Add(Note(L("For the app owner only. To add your Gmail account, open LockedIn and choose Add account → Sign in with Google.",
+                "لمالك التطبيق فقط. لإضافة حساب Gmail، افتح LockedIn واختر إضافة حساب ثم تسجيل الدخول باستخدام Google.")).Space(0, 0, 0, 8),
+            GoogleClientLink(sheet, registration, launch).Space(0, 2, 0, 10),
+            Note(L("Use the secret for this desktop client. If Google has hidden it and you have no copy, choose Add secret in Google Cloud. You can view a new secret only once.",
+                "استخدم المفتاح السرّي لهذا العميل. إذا أخفته Google ولم تحتفظ بنسخة، اختر Add secret في Google Cloud. يظهر المفتاح الجديد مرة واحدة فقط.")).Space(0, 0, 0, 8),
             Field(L("Google desktop client secret", "المفتاح السرّي لعميل سطح المكتب في Google"), key),
             Note(L("Never enter your Gmail password here.", "لا تُدخل كلمة مرور Gmail هنا مطلقًا.")),
             Line().Space(0, 16, 0, 12),
@@ -69,26 +93,18 @@ public sealed partial class MainWindow
             (mailbox.Provider != Provider.Google || mailbox.ClientId != registration.Id))
             throw new InvalidOperationException();
         var sheet = new Sheet(owner,
-            mailbox == null ? L("Connect Google on this PC", "ربط Google على هذا الجهاز") :
-                L("Update Google connection", "تحديث اتصال Google"), 480,
+            mailbox == null ? L("Google app owner setup", "إعداد مالك تطبيق Google") :
+                L("Update Google app credentials", "تحديث بيانات اعتماد تطبيق Google"), 480,
             L("Sign in with Google", "تسجيل الدخول باستخدام Google"));
         var key = OwnerCredentialField();
-        var project = registration.Id.Split('-')[0];
-        var clients = "https://console.cloud.google.com/auth/clients" +
-            (project.Length > 0 && project.All(char.IsAsciiDigit) ? "?project=" + project : "");
-        var open = Outline(L("Open Google Cloud", "فتح Google Cloud"), () =>
+        var open = GoogleClientLink(sheet, registration, url =>
         {
-            try
-            {
-                CheckOnline();
-                if (launch == null)
-                    Process.Start(new ProcessStartInfo(clients) { UseShellExecute = true });
-                else
-                    launch(clients);
-            }
-            catch (Exception ex) { sheet.Warn(Problems.Describe(ex)); }
-        }, "\uE8A7");
-        open.Name = "OpenOwnerGoogle";
+            CheckOnline();
+            if (launch == null)
+                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+            else
+                launch(url);
+        });
         var connection = V(
             Note(L("One-time setup for the app owner. Open the LockedIn desktop client in Google Cloud.",
                 "إعداد لمرة واحدة لمالك التطبيق. افتح عميل سطح المكتب الخاص بـ LockedIn في Google Cloud.")),

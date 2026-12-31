@@ -58,12 +58,14 @@ public sealed partial class MainWindow
                 edit.DefaultAccount = parent.prefs.DefaultAccount;
                 ShowSection(selected);
             }
+            // Keep publisher tools separate from the normal browser sign-in.
+            var setup = V();
             if (DesktopClient.HasGoogleSetup(db))
             {
                 if (DesktopClient.GoogleMailboxOnly)
                     Add(Note(L("Google is ready. Choose Add account, then Sign in with Google.",
                         "Google جاهز. اختر إضافة حساب ثم تسجيل الدخول باستخدام Google.")));
-                Add(ActionButton(L("Remove unused Google setup", "إزالة إعداد Google غير المستخدم"), () =>
+                setup.Children.Add(ActionButton(L("Remove unused Google setup", "إزالة إعداد Google غير المستخدم"), () =>
                 {
                     if (Dialogs.Confirm(this, L("Remove Google setup?", "إزالة إعداد Google؟"),
                         L("This deletes the unused Google desktop credential on this PC. Connected mailboxes are unchanged.",
@@ -77,15 +79,14 @@ public sealed partial class MainWindow
             else if (DesktopClient.GoogleMailboxOnly)
             {
                 var mailbox = parent.OwnerGoogleAccount();
-                Add(ActionButton(mailbox == null ? L("Connect Google on this PC", "ربط Google على هذا الجهاز")
-                    : L("Update Google connection", "تحديث اتصال Google"),
+                setup.Children.Add(ActionButton(mailbox == null ? L("Google app owner setup", "إعداد مالك تطبيق Google")
+                    : L("Update Google app credentials", "تحديث بيانات اعتماد تطبيق Google"),
                     () => ConnectAdvanced(parent.GoogleOwnerDialog(this, DesktopClient.Bundled(Provider.Google)!, mailbox)), SettingsIcon));
             }
-            var setup = V(
-                ActionButton(L("Google Personal mode", "الوضع الشخصي في Google"), () =>
-                    ConnectAdvanced(parent.ClientSetup(this, Provider.Google, new Account { Provider = Provider.Google, PersonalOAuth = true }, "")), SettingsIcon),
-                ActionButton(L("Gmail with an app password", "Gmail بكلمة مرور تطبيق"), () =>
-                    ConnectAdvanced(parent.GmailSetup(this, "")), MailIcon));
+            setup.Children.Add(ActionButton(L("Google Personal mode", "الوضع الشخصي في Google"), () =>
+                ConnectAdvanced(parent.ClientSetup(this, Provider.Google, new Account { Provider = Provider.Google, PersonalOAuth = true }, "")), SettingsIcon));
+            setup.Children.Add(ActionButton(L("Gmail with an app password", "Gmail بكلمة مرور تطبيق"), () =>
+                ConnectAdvanced(parent.GmailSetup(this, "")), MailIcon));
             foreach (var account in Accounts.Where(x => x.PersonalOAuth && x.Provider == Provider.Google && !DesktopClient.IsMailboxClient(x.ClientId)))
                 setup.Children.Add(ActionButton(L("Replace registration for ", "استبدال تسجيل ") + account.Address, () =>
                     ConnectAdvanced(parent.ClientSetup(this, Provider.Google, account)), SettingsIcon));
@@ -94,6 +95,7 @@ public sealed partial class MainWindow
                     () => parent.ClientSetup(this, provider).ShowDialog(), SettingsIcon));
             Add(new Expander
             {
+                Name = "AdvancedProviders",
                 Header = L("Advanced provider settings", "إعدادات المزوّد المتقدمة"),
                 Content = setup
             }.Space(0, 16, 0, 0));

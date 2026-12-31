@@ -49,6 +49,27 @@ internal static partial class Program
                 Capture((FrameworkElement)dlg.Content, "settings-" + title);
             Check(Controls<TextBlock>(dlg).Count() > 10 && Controls<Button>(dlg).Any(b => AutomationProperties.GetName(b) == "Save"), "settings view " + title);
         }
+        dlg.ShowSection("privacy");
+        Pump();
+        var automatic = Named<CheckBox>(dlg, "Show pictures and backgrounds in verified mail");
+        var listed = Named<CheckBox>(dlg, "Limit automatic pictures to my Safe Senders list");
+        static void Toggle(CheckBox check)
+        {
+            check.IsChecked = check.IsChecked != true;
+            check.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent, check));
+            Pump();
+        }
+        Check(automatic.IsChecked == true && listed.IsChecked == false && listed.IsEnabled,
+            "verified messages are automatic by default without the user managing a list");
+        Toggle(listed);
+        Toggle(automatic);
+        Check(!dlg.edit.SafePictures && dlg.edit.ListedPicturesOnly && !listed.IsEnabled &&
+            main.prefs.SafePictures && !main.prefs.ListedPicturesOnly,
+            "the automatic picture switch disables the list option and leaves live preferences unchanged until Save");
+        Toggle(automatic);
+        Check(listed.IsEnabled && listed.IsChecked == true && dlg.edit.SafePictures && dlg.edit.ListedPicturesOnly,
+            "re-enabling automatic pictures remembers the stricter choice");
+        Capture((FrameworkElement)dlg.Content, "settings-privacy");
         dlg.ShowSection("rules");
         Pump();
         var rule = Invisible(dlg.MakeRuleEditor(null));
@@ -64,9 +85,16 @@ internal static partial class Program
         Press(Named<Button>(dlg, "Save"));
         Pump();
         Check(main.vault.LoadPreferences().Arabic && Ui.Dark && main.FlowDirection == FlowDirection.RightToLeft, "save switches theme and language together");
+        Check(main.vault.LoadPreferences() is { SafePictures: true, ListedPicturesOnly: true },
+            "the Safe Senders privacy choice persists in the encrypted preference store");
         var rtl = Invisible(new MainWindow.SettingsDialog(main, main, "appearance"));
         Pump();
         Capture((FrameworkElement)rtl.Content, "settings-rtl");
+        rtl.ShowSection("privacy");
+        Pump();
+        Check(Named<CheckBox>(rtl, "قصر عرض الصور تلقائيًا على قائمة المرسلين الآمنين").IsChecked == true,
+            "a reopened Arabic privacy pane reflects the saved picture choice");
+        Capture((FrameworkElement)rtl.Content, "settings-privacy-rtl");
         rtl.Close();
         Pump();
         main.Navigate(Page.Mail);

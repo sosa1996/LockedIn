@@ -63,12 +63,27 @@ namespace LockedInSetup
         {
             foreach (string name in Files)
             {
-                using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+                bool packed = name == "LockedIn.exe";
+                using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(packed ? name + ".gz" : name))
                 using (var output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
                     if (input == null)
                         throw new InvalidDataException();
-                    input.CopyTo(output);
+                    if (packed)
+                    {
+                        using (var payload = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress))
+                        {
+                            byte[] buffer = new byte[65536];
+                            int n;
+                            while ((n = payload.Read(buffer, 0, buffer.Length)) > 0)
+                            {
+                                if (output.Length + n > 384L * 1024 * 1024)
+                                    throw new InvalidDataException();
+                                output.Write(buffer, 0, n);
+                            }
+                        }
+                    }
+                    else input.CopyTo(output);
                     output.Flush(true);
                 }
             }

@@ -37,8 +37,8 @@ internal sealed record DesktopClient(string Id, string Secret = "", bool Microso
     {
         ProviderOptions.ValidateClient(provider, Id);
         if (provider == Provider.Google && IsMailboxClient(Id))
-            throw new UserProblem(L("Use Connect Google on this PC to keep this registration with one mailbox.",
-                "استخدم ربط Google على هذا الجهاز لحفظ التسجيل مع صندوق بريد واحد فقط."));
+            throw new UserProblem(L("Use Google app owner setup in Advanced provider settings to keep this registration with one mailbox.",
+                "استخدم إعداد مالك تطبيق Google في إعدادات المزوّد المتقدمة لحفظ التسجيل مع صندوق بريد واحد فقط."));
         db.SaveProtected("oauth-client", provider.ToString(), this);
     }
     internal static DesktopClient? Bundled(Provider provider)
@@ -59,6 +59,16 @@ internal sealed record DesktopClient(string Id, string Secret = "", bool Microso
     const string Setup = "google-once";
     internal static bool HasGoogleSetup(Vault db) =>
         db.Value<long>("SELECT 1 FROM kv WHERE kind=@0 AND id='Google'", Setup) == 1;
+
+    // Merely showing the account picker must not unlock any mailbox credentials.
+    internal static bool Available(Vault db, Provider provider, IEnumerable<Account> accounts)
+    {
+        bool google = provider == Provider.Google;
+        if (google && GoogleMailboxOnly ? HasGoogleSetup(db) : Bundled(provider) != null)
+            return true;
+        return db.Value<long>("SELECT 1 FROM kv WHERE kind='oauth-client' AND id=@0", provider.ToString()) == 1 ||
+            accounts.Any(a => a.Provider == provider && !a.PersonalOAuth && (!google || !IsMailboxClient(a.ClientId)));
+    }
     internal static void ClearGoogleSetup(Vault db) => db.Remove(Setup, "Google");
     internal static DesktopClient? PreparedGoogle(Vault db)
     {
@@ -93,8 +103,11 @@ internal sealed record DesktopClient(string Id, string Secret = "", bool Microso
         (provider == Provider.Google && reconnect == null ? PreparedGoogle(db) : null) ??
         Find(db, provider, reconnect) ?? throw new UserProblem(provider == Provider.Google
             ? GoogleMailboxOnly
-                ? L("To enable Google sign-in on this PC, go to Settings → Accounts.",
-                    "لتفعيل تسجيل الدخول عبر Google على هذا الجهاز، انتقل إلى الإعدادات ثم الحسابات.")
+                ? db.Accounts().Any(a => a.Provider == Provider.Google && IsMailboxClient(a.ClientId))
+                    ? L("Google is already connected on this PC. Manage your Gmail account in Settings → Accounts.",
+                        "حساب Google متصل بالفعل على هذا الجهاز. يمكنك إدارة حساب Gmail من الإعدادات ثم الحسابات.")
+                    : L("Google sign-in isn’t ready on this PC yet. Contact the person who set up LockedIn.",
+                        "تسجيل الدخول باستخدام Google غير متاح على هذا الجهاز بعد. تواصل مع من أعدّ LockedIn.")
                 : L("Google sign-in isn’t available in this version of LockedIn.",
                     "تسجيل الدخول عبر Google غير متاح في هذا الإصدار.")
             : L("Microsoft sign-in isn’t available in this version of LockedIn.",

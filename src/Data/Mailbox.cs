@@ -62,6 +62,22 @@ public sealed partial class Vault
         return data == null ? null : JsonSerializer.Deserialize<Composition>(data);
     }
     public List<Letter> Conversation(Letter m, int max = 100) => Query($"SELECT {Columns} FROM letters WHERE account=@0 AND thread=@1 AND folder NOT IN ('Junk Email','Deleted Items','Outbox','Drafts') ORDER BY stamp DESC LIMIT @2", Map, m.Account, m.Thread, max);
+    // The profile only needs the same metadata already visible in the
+    // message list. Page on a stable pair so simultaneous deliveries or
+    // identical timestamps cannot make older entries skip or repeat.
+    internal sealed record HistoryEntry(long Id, long Stamp, string Subject, string Preview, string Folder, bool Read, bool Files);
+    internal List<HistoryEntry> SenderHistory(Letter message, string email, int take, HistoryEntry? before = null, bool withFiles = false)
+    {
+        if (!ProviderOptions.AddressValid(email) || message.Account == Ids.All) return [];
+        return Query("""
+            SELECT id, stamp, subject, preview, folder, seen, files FROM letters
+            WHERE account=@0 AND addr=@1 COLLATE NOCASE AND id<>@2 AND (stamp,id)<(@3,@4)
+              AND folder NOT IN ('Junk Email','Deleted Items','Outbox','Drafts') AND (@5=0 OR files=1)
+            ORDER BY stamp DESC, id DESC LIMIT @6
+            """, r => new HistoryEntry(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3),
+                r.GetString(4), r.GetBoolean(5), r.GetBoolean(6)), message.Account, email, message.Id,
+                before?.Stamp ?? long.MaxValue, before?.Id ?? long.MaxValue, withFiles ? 1 : 0, Math.Clamp(take, 1, 11));
+    }
     public Dictionary<(string, string), long> Counts()
     {
         // Keep secondary labels on the outer side of the join. A mailbox with no
@@ -95,6 +111,66 @@ public sealed partial class Vault
               AND folder NOT IN ('Junk Email','Deleted Items') AND addr<>'' ORDER BY stamp DESC LIMIT @1
             """, r => r.GetString(0), "sender:(" + term + ")", limit);
     }
+    internal sealed record CachedSelection(List<long> Ids, HashSet<string> Accounts, bool Outbox, bool OnlyTrash, bool Unread);
+
+    internal CachedSelection MatchingSelection(MailQuery q)
+    {
+        // Freeze the user's current filter and IDs. New mail arriving later
+        // must never be acted on just because it also matches the query.
+        var (where, args) = SearchSyntax.Build(q);
+        HashSet<string> accounts = [];
+        bool outbox = false, onlyTrash = true, unread = false;
+        var ids = Query($"SELECT id,account,folder,seen FROM letters WHERE {where} ORDER BY id", r =>
+        {
+            accounts.Add(r.GetString(1));
+            string folder = r.GetString(2);
+            outbox |= folder == Folders.Outbox;
+            onlyTrash &= folder == Folders.Trash;
+            unread |= !r.GetBoolean(3);
+            return r.GetInt64(0);
+        }, args.ToArray());
+        return new(ids, accounts, outbox, onlyTrash, unread);
+    }
+
+    internal void MarkSelection(IReadOnlyList<long> ids, bool read)
+    {
+        if (ids.Count == 0) return;
+        if (ids.Count == 1)
+        {
+            Modify(ids[0], Change.Read, read ? "1" : "0");
+            return;
+        }
+        // The selection is a snapshot. Do not re-run the search after delivery,
+        // touch message bodies, or deserialize an account for each selected row.
+        Atomic(() =>
+        {
+            Run("CREATE TEMP TABLE mark_mail(id INTEGER PRIMARY KEY)");
+            try
+            {
+                foreach (var part in ids.Chunk(512))
+                    Run("""
+                        INSERT OR IGNORE INTO temp.mark_mail
+                        SELECT id FROM letters WHERE seen<>@0 AND id IN (SELECT value FROM json_each(@1))
+                        """, read, JsonSerializer.Serialize(part));
+                foreach (var account in Accounts())
+                {
+                    if (account.Provider == Provider.Pop || account.Id == Ids.Local) continue;
+                    Run("""
+                        DELETE FROM pending WHERE account=@0 AND kind=@1 AND letter IN (SELECT id FROM temp.mark_mail)
+                        """, account.Id, (int)Change.Read);
+                    Run("""
+                        INSERT INTO pending(letter,account,kind,val,source)
+                        SELECT id,account,@1,@2,folder FROM letters
+                        WHERE account=@0 AND id IN (SELECT id FROM temp.mark_mail) AND (remote<>'' OR (@3 AND rf<>''))
+                        ORDER BY id
+                        """, account.Id, (int)Change.Read, read ? "1" : "0", account.Provider == Provider.Imap);
+                }
+                Run("UPDATE letters SET seen=@0 WHERE id IN (SELECT id FROM temp.mark_mail)", read);
+            }
+            finally { Run("DROP TABLE temp.mark_mail"); }
+        });
+    }
+
     public List<Letter> List(MailQuery q)
     {
         var (where, args) = SearchSyntax.Build(q);

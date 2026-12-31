@@ -6,13 +6,16 @@ param(
     [switch]$Audit,
     [switch]$SignUpdate,
     [switch]$RequireBrowserSignIn,
+    [switch]$GooglePreview,
     [ValidateNotNullOrEmpty()][string]$MicrosoftManifest,
     [switch]$CompileOnly
 )
 $ErrorActionPreference = 'Stop'
 if (-not $IsWindows -or -not [Environment]::Is64BitProcess) { throw 'Build on Windows x64 with PowerShell 7.4+.' }
 $microsoftOnly = $PSBoundParameters.ContainsKey('MicrosoftManifest')
-if ($microsoftOnly -and $RequireBrowserSignIn) { throw 'Choose a Microsoft release or a two-provider release.' }
+if (($microsoftOnly -and ($RequireBrowserSignIn -or $GooglePreview)) -or ($GooglePreview -and $RequireBrowserSignIn)) {
+    throw 'Choose one distribution mode. See docs/Publisher.md.'
+}
 if ($microsoftOnly) {
     $info = Get-Item -LiteralPath $MicrosoftManifest -ErrorAction Stop
     $MicrosoftManifest = $info.FullName
@@ -26,7 +29,7 @@ try {
         $clients = & .\scripts\ProviderIds.ps1 -Candidate @{Microsoft=$issuedId}
         Write-Host 'Validated Microsoft desktop registration for personal and organizational accounts.'
     } else {
-        $clients = & .\scripts\ProviderIds.ps1 -RequireBoth:$RequireBrowserSignIn
+        $clients = & .\scripts\ProviderIds.ps1 -RequireBoth:($RequireBrowserSignIn -or $GooglePreview)
     }
     # Some Google desktop clients require the owner credential at both token exchanges.
     # This marker is a policy choice. No private client material enters MSBuild.
@@ -38,6 +41,9 @@ try {
         $mailboxOnly = $true
         if ($RequireBrowserSignIn) { throw 'A mailbox-only Google registration cannot enable public sign-in. See docs/Publisher.md.' }
         Write-Host 'Google requires a one-time connection on the owner PC.'
+    }
+    if ($GooglePreview -and -not $mailboxOnly) {
+        throw 'The Google preview needs both public IDs and the per-mailbox registration marker.'
     }
     $providerArgs = @("-p:LockedInMicrosoftDesktopId=$($clients.Microsoft)", "-p:LockedInGoogleDesktopId=$($clients.Google)",
         "-p:LockedInGoogleMailboxOnly=$mailboxOnly", "-p:LockedInMicrosoftDistribution=$microsoftOnly")
@@ -60,9 +66,20 @@ try {
     & $testHost @testArguments
     if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)." }
     $work = [IO.Directory]::CreateDirectory((Join-Path $root 'artifacts/publish')).FullName
-    $release = [IO.Directory]::CreateDirectory((Join-Path $root 'artifacts/Release')).FullName
+    $releaseFolder = 'artifacts/Release'
+    if ($GooglePreview) {
+        # Keep the known-working Microsoft release runnable during local testing.
+        $version = ([xml](Get-Content -LiteralPath .\Directory.Build.props -Raw)).Project.PropertyGroup.Version
+        if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version.' }
+        $releaseFolder = "artifacts/Release-$version-Google"
+    }
+    $release = [IO.Directory]::CreateDirectory((Join-Path $root $releaseFolder)).FullName
+    if ((Get-Item -LiteralPath $release).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw 'Choose a local release directory without links.'
+    }
     $publish = @('publish','src/LockedIn.csproj','-c','Release','-r','win-x64','--self-contained','true',
-        '-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=true',
+        # Keep assemblies file-backed. Compress the installer payload and portable ZIP instead.
+        '-p:PublishSingleFile=true','-p:IncludeNativeLibrariesForSelfExtract=true','-p:EnableCompressionInSingleFile=false',
         '-p:PublishTrimmed=false','-p:EnableSingleFileAnalyzer=false','--no-restore','-o',$work,'--verbosity','minimal')
     Invoke-DotNetBuild @publish @providerArgs
     $app = Join-Path $release 'LockedIn.exe'
@@ -88,6 +105,7 @@ try {
     if ($RequireBrowserSignIn) { Test-LockedInExecutable $app '--verify-provider-ids' }
     Test-LockedInExecutable (Join-Path $release 'LockedInSetup.exe') '--verify'
     & .\scripts\Package.ps1 -Release $release -SignUpdate:$SignUpdate
+    & .\scripts\VerifyRelease.ps1 -Release $release -RequireSigned:$SignUpdate
     Write-Host "Release files are in $release"
 } finally {
     Pop-Location

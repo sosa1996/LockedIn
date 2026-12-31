@@ -1,7 +1,7 @@
 Add an email account
 
 1. Choose Add account.
-2. Choose Sign in with Microsoft for Outlook, Hotmail, Live or Microsoft 365. You can leave the address blank. To view and edit your primary Microsoft calendar too, check Also sync my calendar before signing in. If your copy offers Sign in with Google, use it for Gmail or Google Workspace.
+2. Choose Sign in with Microsoft for Outlook, Hotmail, Live or Microsoft 365. Choose Sign in with Google for Gmail or Google Workspace on a prepared PC. You can leave the address blank. Check Also sync my calendar before signing in to view and edit primary calendar events.
 3. In your browser, choose the account you want and allow mail access. Keep LockedIn open. Enter your regular password only on the provider’s website.
 
 LockedIn checks the mailbox, opens its Inbox and starts syncing. You can close the confirmation tab if it stays open.
@@ -12,12 +12,32 @@ Prefer typing your address? Enter it and choose Continue. For a custom domain, c
 
 Trouble signing in?
 
+• If Google says the app is being tested, choose the Google account invited by the owner. In Testing, Gmail may ask you to sign in again after seven days. You do not have to repeat the one-time setup.
+
 • If you chose the wrong account, cancel and start again. Choose the matching account in your browser.
 • If Microsoft asks for administrator approval, contact your organization. Use an Outlook.com or Microsoft 365 account with a working mailbox. Signing in with a Microsoft account alone does not create a mailbox.
 • If you see “Sign in again”, select it to reconnect the same mailbox. You can also open Settings > Accounts, select the menu next to your address and choose Settings and reconnect. This keeps your downloaded mail.
 • If sign-in is unavailable in this version, ask the publisher for a copy with that service enabled. You don’t need a developer account to use a configured copy.
-• If Google was prepared on this PC, choose Add account > Sign in with Google. Before sign-in, you can discard the protected credential in Settings > Accounts > Remove unused Google setup. After sign-in, removing the mailbox from this device deletes its local credential.
+• If Google was prepared on this PC, choose Add account > Sign in with Google. Before sign-in, you can discard the protected credential in Settings > Accounts > Advanced provider settings > Remove unused Google setup. After sign-in, removing the mailbox from this device deletes its local credential.
 • If you work offline, turn off Work offline before connecting. A work or school account might require your administrator’s approval.
+
+Reading and selecting mail
+
+An active preview marks mail read immediately by default. You can choose a delay or manual marking in Settings > Mail > Layout > Mark as read. If you previously used two seconds, select that delay again after upgrading. Press Ctrl+U to keep a message unread.
+
+Click a sender’s name, initials or email address, or click a recipient on the To or Cc line. You can also put the cursor on an address and press Enter. The contact card shows recent messages from that address in this mailbox. Select Messages for more, or With files for messages with attachments. Opening a message in a separate window keeps your place in the Inbox. Press Esc to close the card.
+
+Drag to highlight text in From, To or Cc, or double-click one email address. Press Ctrl+C to copy your selection. Ctrl+A in an address field selects the field. Open More actions > Message details to see the full address list and reply address.
+
+Use the purple arrows next to the subject to reply or reply to all. The blue arrow forwards the message. You can also use Ctrl+R, Ctrl+Shift+R or Ctrl+F.
+
+Use the checkbox above the list or Ctrl+A to select loaded messages. To include every cached match across pages and conversation groups, choose Select all matching messages. Review the count before applying a command. Press Esc to clear a multiple selection.
+
+Favorites with the same name show the account address below the name. Right-click a favorite and choose Rename favorite, or select it and press F2. This changes only the shortcut on this PC. Choose Reset name to undo the change.
+
+Show content stays above formatted mail. Verified Microsoft and Gmail messages can load pictures and backgrounds automatically. If content is hidden, click Show content once to load eligible pictures. Try again retries only missing items. When content is visible, use the arrow to hide downloaded pictures, view text or switch back to the original colors when available. Restoring pictures in the same preview does not download them again.
+
+Image sites may see your IP address and when you open mail. To turn automatic loading off or limit it to Safe Senders, go to Settings > Privacy > Data and privacy.
 
 Other email accounts
 

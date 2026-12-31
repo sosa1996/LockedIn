@@ -5,7 +5,16 @@ using MimeKit.Text;
 namespace LockedIn;
 
 public sealed record ParsedMail(Letter Summary, SafeBody Body, string From, string To, string Cc, string ReplyTo,
-    string[] References, List<FilePart> Files, string Calendar, string Headers, bool Newsletter, bool SenderMismatch);
+    string[] References, List<FilePart> Files, string Calendar, string Headers, bool Newsletter, bool SenderMismatch)
+{
+    internal List<StoredAttachment> Deferred { get; init; } = [];
+    internal string? Authentication { get; init; }
+    internal bool ProviderWarning { get; init; }
+}
+
+// Keep identifiers only in the reader. In particular, do not retain the raw
+// message, an open MIME stream or a delegate that closes over either of them.
+internal sealed record StoredAttachment(int Index, string Name, string Type, string ContentId);
 
 public static class MailCodec
 {
@@ -17,7 +26,9 @@ public static class MailCodec
         options.MaxMimeDepth = 32;
         options.MaxAddressGroupDepth = 3;
         options.MaxHeaderLength = 256 * 1024;
-        var message = MimeMessage.Load(options, new MemoryStream(raw, false));
+        // This seekable, immutable buffer outlives all part reads. MimeKit can
+        // use bounded slices without duplicating the whole encoded message.
+        var message = MimeMessage.Load(options, new MemoryStream(raw, false), MimeContentStorage.Source);
         if (!message.Headers.Any())
         {
             message.Dispose();
@@ -28,7 +39,39 @@ public static class MailCodec
     public static string Preview(string text) =>
         RustCore.Text(text, Math.Min(720, text.Length), RustCore.TextMode.Preview) ?? Clean(Regex.Replace(text[..Math.Min(720, text.Length)], @"\s+", " "), 285);
     public static string HeaderAddresses(InternetAddressList people) => Clean(people.ToString(), 4000);
-    public static ParsedMail Parse(byte[] raw, bool files = true)
+    static StoredAttachment Describe(MimeEntity part, int index, bool embedded, bool invitation)
+    {
+        string? filename = (part as MimePart)?.FileName ?? part.ContentDisposition?.FileName ?? part.ContentType.Name;
+        var safe = FileSafety.FileName(filename, invitation ? "invitation.ics" : part is MessagePart ? "message.eml" : embedded ? "image" : "attachment.bin");
+        if (filename != null && FileSafety.Blocked(filename))
+            safe = "blocked-" + safe + ".unsafe";
+        return new(index, safe, part.ContentType.MimeType, Clean(part.ContentId, 255));
+    }
+
+    static byte[] DecodePart(MimeEntity part, int remaining)
+    {
+        using var stream = new MemoryStream();
+        if (part is MimePart { Content: { } content })
+            content.DecodeTo(stream);
+        else if (part is MessagePart { Message: { } nested })
+            nested.WriteTo(stream);
+        else
+            throw new FormatException();
+        if (stream.Length > remaining) throw new FormatException();
+        return stream.ToArray();
+    }
+
+    internal static FilePart ReadAttachment(byte[] raw, StoredAttachment expected)
+    {
+        using var message = Load(raw);
+        if (expected.Index is < 0 or >= 400 ||
+            message.BodyParts.ElementAtOrDefault(expected.Index) is not { } part ||
+            Describe(part, expected.Index, false, false) != expected)
+            throw new FormatException();
+        return new(expected.Name, expected.Type, DecodePart(part, FileSafety.MaxMessage), expected.ContentId);
+    }
+
+    public static ParsedMail Parse(byte[] raw, bool files = true, bool forReader = false)
     {
         using var m = Load(raw);
         var sender = m.From.Mailboxes.FirstOrDefault() ?? m.Sender;
@@ -38,39 +81,38 @@ public static class MailCodec
         if (parts.Count > 400)
             throw new UserProblem(L("This message has too many parts to preview.", "تحتوي الرسالة على أجزاء كثيرة جدًا للمعاينة."));
         string? html = m.HtmlBody;
-        var body = SafeContent.Parse(html, m.TextBody);
+        var body = SafeContent.ParseMessage(html, m, forReader ? parts : null);
         var attachments = new List<FilePart>();
+        var deferred = new List<StoredAttachment>();
         string calendar = "";
         bool hasFiles = false;
         int size = 0;
-        foreach (var part in parts)
+        for (int index = 0; index < parts.Count; ++index)
         {
+            var part = parts[index];
             bool invitation = part.ContentType.IsMimeType("text", "calendar") || part.ContentType.IsMimeType("application", "ics");
             string? filename = (part as MimePart)?.FileName ?? part.ContentDisposition?.FileName ?? part.ContentType.Name;
-            bool embedded = part.ContentId != null && part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase) && !part.IsAttachment;
+            string? local = null;
+            bool referenced = body.ReferencedParts?.TryGetValue(index, out local) == true;
+            bool embedded = !part.IsAttachment && (referenced || part.ContentId != null && part.ContentType.MediaType.Equals("image", StringComparison.OrdinalIgnoreCase));
             if (part is Multipart || !part.IsAttachment && filename == null && !embedded && !invitation && part is not MessagePart)
                 continue;
             if (!embedded)
                 hasFiles = true;
-            if (!files)
+            if (!files || part is not (MimePart { Content: not null } or MessagePart { Message: not null }))
                 continue;
-            using var stream = new MemoryStream();
-            if (part is MimePart bin && bin.Content != null)
-                bin.Content.DecodeTo(stream);
-            else if (part is MessagePart embeddedMessage && embeddedMessage.Message != null)
-                embeddedMessage.Message.WriteTo(stream);
-            else
+            var info = Describe(part, index, embedded, invitation);
+            if (local != null) info = info with { ContentId = local };
+            if (forReader && !embedded && !invitation && !referenced && raw.Length >= 256 * 1024)
+            {
+                deferred.Add(info);
                 continue;
-            size += checked((int)stream.Length);
-            if (size > FileSafety.MaxMessage)
-                throw new FormatException();
-            var data = stream.ToArray();
+            }
+            var data = DecodePart(part, FileSafety.MaxMessage - size);
+            size += data.Length;
             if (invitation && data.Length < 1024 * 1024)
                 calendar = Encoding.UTF8.GetString(data);
-            var safe = FileSafety.FileName(filename, invitation ? "invitation.ics" : part is MessagePart ? "message.eml" : embedded ? "image" : "attachment.bin");
-            if (filename != null && FileSafety.Blocked(filename))
-                safe = "blocked-" + safe + ".unsafe";
-            attachments.Add(new FilePart(safe, part.ContentType.MimeType, data, Clean(part.ContentId, 255), embedded));
+            attachments.Add(new FilePart(info.Name, info.Type, data, info.ContentId, embedded));
         }
         var refs = m.References.Take(128).Select(x => Clean(x, 500)).ToArray();
         var reply = Clean(m.InReplyTo, 500);
@@ -89,12 +131,19 @@ public static class MailCodec
             Thread = thread
         };
         var replyTo = m.ReplyTo.Count > 0 ? m.ReplyTo : m.From;
-        bool mismatch = replyTo.Mailboxes.FirstOrDefault() is { } r && !string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase);
+        bool mismatch = replyTo.Mailboxes.Any(r => !string.Equals(r.Address, address, StringComparison.OrdinalIgnoreCase));
         mismatch |= name.Contains('@') && !name.Equals(address, StringComparison.OrdinalIgnoreCase);
         string headers = files ? string.Join("\r\n", m.Headers.Select(h => h.Field + ": " + h.Value)) : "";
         return new(row, body, HeaderAddresses(m.From), HeaderAddresses(m.To), HeaderAddresses(m.Cc), HeaderAddresses(replyTo),
             refs, attachments, calendar, headers, m.Headers.Contains("List-Unsubscribe") || m.Headers.Contains("List-Id") ||
-            m.Headers["Precedence"]?.ToLowerInvariant() is "list" or "bulk", mismatch);
+            m.Headers["Precedence"]?.ToLowerInvariant() is "list" or "bulk", mismatch)
+        {
+            Deferred = deferred,
+            ProviderWarning = forReader && RemotePictures.Warning(m.Headers),
+            Authentication = forReader && m.From.Mailboxes.Take(2).Count() == 1 &&
+                m.Headers.Count(h => h.Id == HeaderId.From) == 1
+                ? m.Headers["Authentication-Results"] : null
+        };
     }
     public static InternetAddressList Recipients(string text, bool required = false)
     {
@@ -207,6 +256,8 @@ public static class MailCodec
     }
     public static Composition Respond(ParsedMail original, Account? a, int mode, bool quote)
     {
+        if (mode == 3 && original.Deferred.Count > 0)
+            throw new InvalidOperationException("Load attachments before forwarding.");
         var row = original.Summary;
         string prefix = mode == 3 ? "Fw: " : "Re: ";
         string subject = Regex.IsMatch(row.Subject, mode == 3 ? @"(?i)^fw(d)?:" : @"(?i)^re:") ? row.Subject : prefix + row.Subject;

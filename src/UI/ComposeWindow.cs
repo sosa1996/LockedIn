@@ -15,7 +15,7 @@ public sealed partial class MainWindow
         }
         var data = draft ?? new Composition { Account = CurrentAccount?.Id ?? Ids.Local, From = CurrentAccount?.Address ?? "" };
         var editor = new ComposeWindow(this, data, id);
-        editor.Show();
+        ShowChild(editor);
     }
     internal void EditSettings(string name) => Settings(name);
     internal void AddSendingAccount() => AccountEditor();
@@ -95,7 +95,7 @@ internal sealed partial class ComposeWindow : Window, IDraftWindow
         H(IB("\uE74E", L("Save draft", "حفظ المسودة"), SaveNow), IB(TrashIcon, L("Discard", "تجاهل"), Discard, 16, 34, "Danger")).Pos(top, 4);
         Card(top, 7, 6).Space(10, 10, 10, 7).Pos(grid);
         var info = V();
-        from = Choice([]);
+        from = Choice([]).Named(L("From", "من"));
         from.MinWidth = 200;
         from.MaxWidth = 410;
         from.HorizontalAlignment = HorizontalAlignment.Left;
@@ -181,8 +181,8 @@ internal sealed partial class ComposeWindow : Window, IDraftWindow
         status.HorizontalAlignment = HorizontalAlignment.Right;
         bottom.Space(15, 3, 15, 6).Pos(grid, 0, 5);
         Content = grid;
-        PreviewDragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
-        PreviewDrop += (_, e) => { e.Handled = true; if (e.Data.GetData(DataFormats.FileDrop) is string[] paths) AddFiles(paths, false); };
+        PreviewDragOver += (_, e) => { e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop, false) ? DragDropEffects.Copy : DragDropEffects.None; e.Handled = true; };
+        PreviewDrop += (_, e) => { e.Handled = true; ReceiveDrop(e.Data); };
         PreviewKeyDown += (_, e) =>
         {
             if (prefs.Shortcuts && Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Enter)
@@ -214,6 +214,8 @@ internal sealed partial class ComposeWindow : Window, IDraftWindow
         Loaded += (_, _) =>
         {
             checkpoint.Start();
+            // An off-screen test composition must never request keyboard input.
+            if (main.TestMode && !ShowActivated) return;
             if (to.Text.Length == 0)
                 to.Focus();
             else
@@ -222,6 +224,12 @@ internal sealed partial class ComposeWindow : Window, IDraftWindow
                 editor.CaretPosition = editor.Document.ContentStart.GetInsertionPosition(LogicalDirection.Forward);
             }
         };
+    }
+    internal void ReceiveDrop(IDataObject dropped)
+    {
+        if (dropped.GetDataPresent(DataFormats.FileDrop, false) &&
+            dropped.GetData(DataFormats.FileDrop, false) is string[] { Length: > 0 } paths)
+            AddFiles(paths, false);
     }
     void RefreshIdentities()
     {

@@ -92,7 +92,8 @@ internal static partial class Program
                         return ReplyJson(new { error = "invalid_client", error_description = "private-server-detail" }, System.Net.HttpStatusCode.BadRequest);
                     return ReplyJson(new
                     {
-                        scope = scenario == "partial" ? "User.Read" : gmail ? "https://www.googleapis.com/auth/gmail.modify" :
+                        scope = scenario == "partial" ? "User.Read" : gmail ? "https://www.googleapis.com/auth/gmail.modify" +
+                            (calendar && scenario != "no-calendar" ? " https://www.googleapis.com/auth/calendar.events.owned" : "") :
                             "User.Read https://graph.microsoft.com/Mail.ReadWrite Mail.Send" +
                             (calendar && scenario != "no-calendar" ? " Calendars.ReadWrite" : ""),
                         access_token = "test-access",
@@ -141,7 +142,10 @@ internal static partial class Program
                 if (loop.Scheme != "http" || loop.Host != (gmail ? "127.0.0.1" : "localhost"))
                     throw new InvalidOperationException();
                 valid = auth.Scheme == "https" && auth.Host == (gmail ? "accounts.google.com" : "login.microsoftonline.com") &&
-                    (gmail || auth.AbsolutePath == "/common/oauth2/v2.0/authorize" && query["response_mode"] == "query" &&
+                    (gmail ? auth.AbsolutePath == "/o/oauth2/v2/auth" && query["access_type"] == "offline" &&
+                        query["scope"] == "https://www.googleapis.com/auth/gmail.modify" +
+                            (calendar ? " https://www.googleapis.com/auth/calendar.events.owned" : "")
+                        : auth.AbsolutePath == "/common/oauth2/v2.0/authorize" && query["response_mode"] == "query" &&
                         query["scope"] == "offline_access User.Read Mail.ReadWrite Mail.Send" + (calendar ? " Calendars.ReadWrite" : "")) &&
                     query["client_id"] == client.Id && query["login_hint"] == typed && query["client_secret"] == null &&
                     query["code_challenge_method"] == "S256" &&
@@ -189,7 +193,7 @@ internal static partial class Program
             {
                 var provider = Controls<Button>(sheet.Body).Single(b => b.Name == (gmail ? "GoogleSignIn" : "MicrosoftSignIn"));
                 if (calendar)
-                    Controls<CheckBox>(sheet.Body).Single(c => c.Name == "MicrosoftCalendar").IsChecked = true;
+                    Controls<CheckBox>(sheet.Body).Single(c => c.Name == "SignInCalendar").IsChecked = true;
                 if (typed != null)
                 {
                     Controls<TextBox>(sheet.Body).Single(t => t.Name == "EmailAddress").Text = typed;
@@ -273,13 +277,27 @@ internal static partial class Program
                 main.vault.Secrets(main.account).ClientSecret.Length == 0 &&
                 main.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind IN ('oauth-client','google-once')") == 0,
                 "Microsoft button completes sign-in on a clean installation without a local registration or app secret");
+        }
+        bool microsoftCalendar = DesktopClient.Bundled(Provider.Microsoft) != null;
+        bool googleCalendar = DesktopClient.Bundled(Provider.Google) != null;
+        if (microsoftCalendar)
+        {
             Exercise(false, "no-calendar", "calendar-test@outlook.com", calendar: true);
             Exercise(false, "ok", "calendar-test@outlook.com", calendar: true);
             Check(main.vault.Accounts().Single(a => a.SyncCalendar).Email == "calendar-test@outlook.com" &&
                 !main.vault.Accounts().Single(a => a.Id == main.prefs.DefaultAccount).SyncCalendar,
                 "calendar consent is opt-in per mailbox, persisted only after the grant and Inbox check");
-            // Provision a separate synthetic override only for the subsequent Google regression tests.
+        }
+        // Provision a separate synthetic override only for the subsequent Google regression tests.
+        if (DesktopClient.MicrosoftDistribution)
             google.Save(main.vault, Provider.Google);
+        if (googleCalendar)
+        {
+            Exercise(true, "no-calendar", "calendar-test@gmail.com", calendar: true);
+            Exercise(true, "ok", "calendar-test@gmail.com", calendar: true);
+            Check(main.vault.Accounts().Single(a => a.Provider == Provider.Google && a.SyncCalendar).Email == "calendar-test@gmail.com" &&
+                !main.vault.Accounts().Single(a => a.Id == main.prefs.DefaultAccount).SyncCalendar,
+                "opting into Google calendar leaves the existing Microsoft account unchanged");
         }
         Exercise(true, "ok");
         Exercise(true, "duplicate");
@@ -299,7 +317,8 @@ internal static partial class Program
         Exercise(true, "wrong", "mismatch@gmail.com");
         Exercise(false, "wrong", "mismatch@hotmail.com");
         var accounts = main.vault.Accounts();
-        Check(accounts.Count == (DesktopClient.MicrosoftDistribution ? 6 : 5) && accounts.All(a => main.vault.Secrets(a.Id).Refresh == "ok") &&
+        Check(accounts.Count == 5 + (microsoftCalendar ? 1 : 0) + (googleCalendar ? 1 : 0) &&
+            accounts.All(a => main.vault.Secrets(a.Id).Refresh == "ok") &&
             accounts.Single(a => a.Id == main.prefs.DefaultAccount).Provider == Provider.Microsoft,
             "only verified mailboxes saved, duplicates preserve credentials and first account stays default");
         var wrong = accounts.First() with
@@ -329,15 +348,15 @@ internal static partial class Program
         bool opened = false;
         var picker = Invisible(home.CreateAccountDialog(home, null, _ => opened = true));
         var address = Controls<TextBox>(picker.Body).Single(t => t.Name == "EmailAddress");
-        if (DesktopClient.MicrosoftDistribution)
+        if (DesktopClient.MicrosoftDistribution || DesktopClient.GoogleMailboxOnly)
         {
-            Check(DesktopClient.Bundled(Provider.Google) == null &&
+            Check((DesktopClient.GoogleMailboxOnly || DesktopClient.Bundled(Provider.Google) == null) &&
                 DesktopClient.Find(home.vault, Provider.Microsoft) is { Secret.Length: 0, MicrosoftPersonalOnly: false } &&
                 Controls<Button>(picker.Body).Count(b => b.Name == "MicrosoftSignIn" && b.IsVisible) == 1 &&
-                Controls<CheckBox>(picker.Body).Single(b => b.Name == "MicrosoftCalendar") is { IsVisible: true, IsChecked: false } &&
+                Controls<CheckBox>(picker.Body).Single(b => b.Name == "SignInCalendar") is { IsVisible: true, IsChecked: false } &&
                 !Controls<Button>(picker.Body).Any(b => b.Name == "GoogleSignIn") &&
                 !Controls<PasswordBox>(picker.Body).Any() && Controls<TextBox>(picker.Body).Count() == 1,
-                "fresh Microsoft distribution offers a single working provider and no publisher input");
+                "a fresh PC offers Microsoft without a disabled Google button or publisher input");
             Capture((FrameworkElement)picker.Content, "microsoft-distribution");
         }
         foreach (var p in new[] { Provider.Google, Provider.Microsoft })
@@ -356,23 +375,20 @@ internal static partial class Program
                 }
             }, DispatcherPriority.ApplicationIdle);
             Await(picker.Commit());
-            if (gmail && DesktopClient.MicrosoftDistribution)
+            if (gmail && (DesktopClient.MicrosoftDistribution || DesktopClient.GoogleMailboxOnly))
             {
-                Check(!opened && picker.Error.IsVisible && picker.Error.Text.Contains("Google"),
+                Check(!opened && !extraDialog && picker.Error.IsVisible && picker.Error.Text.Contains("Google") &&
+                    !picker.Error.Text.Contains("secret") && !picker.Error.Text.Contains("registration"),
                     "an unavailable Gmail address is never handed to Microsoft");
-                address.Text = "";
-                continue;
             }
-            var provider = Controls<Button>(picker.Body).Single(b => b.Name == p + "SignIn");
-            address.Text = "";
-            provider.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Pump();
             string[] terms = ["client ID", "registration", "JSON", "password", "OAuth", "Google Cloud", "Entra"];
-            Check(!extraDialog && !opened && !picker.Busy && picker.Error.IsVisible &&
+            Check(!Controls<Button>(picker.Body).Any(b => b.Name == p + "SignIn") &&
+                !extraDialog && !opened && !picker.Busy && picker.Error.IsVisible &&
                 picker.Error.Text.Contains(p.ToString()) && !terms.Any(t => picker.Error.Text.Contains(t, StringComparison.OrdinalIgnoreCase)) &&
                 !Controls<PasswordBox>(picker.Body).Any() && Controls<TextBox>(picker.Body).All(x => x.Name == "EmailAddress") &&
                 home.vault.Accounts().Count == 0 && DesktopClient.Local(home.vault, p) == null,
                 p + " ordinary sign-in never asks for app registration, passwords or developer files");
+            address.Text = "";
         }
         Check(probes.Attempts == 0, "unregistered account routing does not send an address to an external service");
         picker.Close();

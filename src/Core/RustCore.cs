@@ -17,6 +17,7 @@ internal static unsafe class RustCore
     const string FileName = "lockedin_core.dll";
     static readonly delegate* unmanaged[Cdecl]<uint, char*, nuint, char*, nuint, int> Normalize;
     static readonly delegate* unmanaged[Cdecl]<ulong*, nuint, nuint, nuint, nuint, byte*, nuint, int> Inventory;
+    static readonly delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, uint, uint, uint> WebP;
     internal static bool Enabled
     {
         get;
@@ -49,12 +50,14 @@ internal static unsafe class RustCore
                     continue;
                 module = NativeLibrary.Load(path);
                 var version = (delegate* unmanaged[Cdecl]<uint>)NativeLibrary.GetExport(module, "lockedin_abi");
-                if (version() != 1)
+                if (version() != 2)
                     continue;
                 var normalize = NativeLibrary.GetExport(module, "lockedin_text");
                 var inventory = NativeLibrary.GetExport(module, "lockedin_inventory");
+                var webp = NativeLibrary.GetExport(module, "lockedin_webp");
                 Normalize = (delegate* unmanaged[Cdecl]<uint, char*, nuint, char*, nuint, int>)normalize;
                 Inventory = (delegate* unmanaged[Cdecl]<ulong*, nuint, nuint, nuint, nuint, byte*, nuint, int>)inventory;
+                WebP = (delegate* unmanaged[Cdecl]<byte*, nuint, byte*, nuint, uint, uint, uint>)webp;
                 Enabled = true;
                 return;
             }
@@ -65,6 +68,25 @@ internal static unsafe class RustCore
             }
             finally { if (!Enabled && module != 0) NativeLibrary.Free(module); }
         }
+    }
+
+    internal static (int Width, int Height) WebPSize(byte[] source)
+    {
+        if (!Enabled) return default;
+        fixed (byte* src = source)
+        {
+            uint size = WebP(src, (nuint)source.Length, null, 0, 0, 0);
+            return ((int)(size >> 16), (int)(size & 0xffff));
+        }
+    }
+
+    internal static byte[]? WebPPixels(byte[] source, int width, int height)
+    {
+        if (!Enabled || width < 1 || height < 1 || (long)width * height > 1_600_000) return null;
+        var pixels = new byte[width * height * 4];
+        fixed (byte* src = source)
+        fixed (byte* dst = pixels)
+            return WebP(src, (nuint)source.Length, dst, (nuint)pixels.Length, (uint)width, (uint)height) == 1 ? pixels : null;
     }
 
     // Null signals fallback to the managed implementation. String length is measured

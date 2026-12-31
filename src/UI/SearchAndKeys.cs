@@ -106,21 +106,26 @@ public sealed partial class MainWindow
     {
         RunSearch("");
     }
+    internal static bool TextOwnsShortcut(IInputElement? focused, bool ctrl, Key key) =>
+        focused is TextBox or RichTextBox { IsReadOnly: false } or PasswordBox or ComboBox { IsEditable: true } ||
+        ctrl && key == Key.A && focused is RichTextBox { IsReadOnly: true };
+
     void Keys(object sender, KeyEventArgs e)
     {
-        if (e.Handled || !prefs.Shortcuts)
+        if (e.Handled || !prefs.Shortcuts || currentProfile != null && Window.GetWindow(currentProfile) == this ||
+            e.Key == Key.Enter && Keyboard.FocusedElement is ButtonBase)
             return;
-        bool ctrl = Keyboard.Modifiers.HasFlag(ModifierKeys.Control);
-        bool shift = Keyboard.Modifiers.HasFlag(ModifierKeys.Shift);
-        bool typing = Keyboard.FocusedElement is TextBoxBase { IsReadOnly: false } or PasswordBox || Keyboard.FocusedElement is ComboBox { IsEditable: true };
-        if (ctrl && e.Key == Key.A && Keyboard.FocusedElement is RichTextBox { IsReadOnly: true })
-            return;
+        bool ctrl = ReaderModifiers.HasFlag(ModifierKeys.Control);
+        bool shift = ReaderModifiers.HasFlag(ModifierKeys.Shift);
+        // Header addresses are read-only text fields. Leave selection, copy
+        // and editing keys to the field, including Delete and Backspace.
         if (ctrl && e.Key == Key.E || e.Key == Key.F3)
         {
             search.Focus();
             search.SelectAll();
         }
-        else if (typing)
+        else if (TextOwnsShortcut(e.OriginalSource as IInputElement, ctrl, e.Key) ||
+            TextOwnsShortcut(Keyboard.FocusedElement, ctrl, e.Key))
             return;
         else if (ctrl && e.Key >= Key.D1 && e.Key <= Key.D4)
             Navigate((Page)(e.Key - Key.D1));
@@ -137,6 +142,8 @@ public sealed partial class MainWindow
             else
                 OrganizerNew();
         }
+        else if (e.Key == Key.Escape && page == Page.Mail && SelectedCount > 1)
+            messages.UnselectAll();
         else if (e.Key == Key.Escape && term.Length > 0)
             ClearSearch();
         else if (e.Key == Key.Escape && page == Page.Mail)

@@ -12,12 +12,15 @@ public sealed partial class MainWindow
         email.MinHeight = 39;
         email.FontSize = 16;
         email.Name = "EmailAddress";
-        bool microsoftFirst = DesktopClient.MicrosoftDistribution && DesktopClient.Find(vault, Provider.Google) == null;
+        bool hasMicrosoft = DesktopClient.Available(vault, Provider.Microsoft, accounts);
+        bool hasGoogle = DesktopClient.Available(vault, Provider.Google, accounts);
+        bool microsoftOnly = hasMicrosoft && !hasGoogle;
+        bool showCalendar = hasMicrosoft || hasGoogle;
         var calendar = Tick(L("Also sync my calendar", "مزامنة تقويمي أيضًا"), false);
-        calendar.Name = "MicrosoftCalendar";
-        calendar.ToolTip = L("View and edit events in your primary Microsoft calendar. You can also turn this on later in Settings.",
-            "عرض الأحداث وتعديلها في تقويم Microsoft الأساسي. يمكنك تفعيل هذا الخيار لاحقًا من الإعدادات.");
-        var info = Note(microsoftFirst
+        calendar.Name = "SignInCalendar";
+        calendar.ToolTip = L("View and edit events in your primary calendar. You can also turn this on later in Settings.",
+            "عرض الأحداث وتعديلها في تقويمك الأساسي. يمكنك تفعيل هذا الخيار لاحقًا من الإعدادات.");
+        var info = Note(!showCalendar ? L("Enter your email address to get started.", "أدخل عنوان بريدك الإلكتروني للبدء.") : microsoftOnly
             ? L("Use your Outlook, Hotmail, Live or Microsoft 365 account.", "استخدم حساب Outlook أو Hotmail أو Live أو Microsoft 365.")
             : L("Sign in with your email provider in your browser.", "سجّل الدخول عبر موقع مزوّد بريدك في المتصفح."));
         info.TextAlignment = TextAlignment.Center;
@@ -29,6 +32,7 @@ public sealed partial class MainWindow
         Line().Pos(divider);
         Txt(L("or", "أو"), 13, "Muted").Space(12, 0, 12, 0).Pos(divider, 1);
         Line().Pos(divider, 2);
+        divider.ShowIf(showCalendar);
         sheet.Buttons.Children.Remove(sheet.Accept);
         sheet.Accept.MinHeight = 38;
         var form = V(divider.Space(0, 8, 0, 4), Field(L("Email address", "عنوان البريد الإلكتروني"), email),
@@ -39,7 +43,7 @@ public sealed partial class MainWindow
         sheet.Add(options, pending);
         sheet.Loaded += (_, _) =>
         {
-            if (microsoftFirst)
+            if (showCalendar)
                 providers.Children[0].Focus();
             else
                 email.Focus();
@@ -72,7 +76,8 @@ public sealed partial class MainWindow
                     prompt.Text = L("Who provides your email?", "من هو مزوّد بريدك الإلكتروني؟");
                     info.ShowIf(false);
                     prompt.ShowIf(true);
-                    providers.Children[0].Focus();
+                    if (showCalendar) providers.Children[0].Focus();
+                    else return FinishWith(sheet, AccountDetails(sheet, null, address));
                     return false;
                 }
             }
@@ -81,7 +86,7 @@ public sealed partial class MainWindow
             var account = new Account
             {
                 Provider = choice.Value,
-                SyncCalendar = microsoftFirst && choice == Provider.Microsoft && calendar.IsChecked == true
+                SyncCalendar = showCalendar && calendar.IsChecked == true
             };
             var client = DesktopClient.Require(vault, account.Provider);
             status.Text = BrowserStatus(account.Provider);
@@ -141,11 +146,12 @@ public sealed partial class MainWindow
             button.MinHeight = 44;
             providers.Children.Add(button.Space(0, 4, 0, 4));
         }
-        ProviderButton(Provider.Microsoft, L("Sign in with Microsoft", "تسجيل الدخول باستخدام Microsoft"), "Outlook, Hotmail, Live, Microsoft 365");
-        if (microsoftFirst)
-            providers.Children.Add(calendar.Space(0, 2, 0, 0));
-        if (!microsoftFirst)
+        if (hasMicrosoft)
+            ProviderButton(Provider.Microsoft, L("Sign in with Microsoft", "تسجيل الدخول باستخدام Microsoft"), "Outlook, Hotmail, Live, Microsoft 365");
+        if (hasGoogle)
             ProviderButton(Provider.Google, L("Sign in with Google", "تسجيل الدخول باستخدام Google"), "Gmail, Google Workspace");
+        if (showCalendar)
+            providers.Children.Add(calendar.Space(0, 2, 0, 0));
         var manual = Btn(L("Other email accounts", "حسابات بريد أخرى"), () => SelectProvider(Provider.Imap), "", false, "AccentText");
         manual.Name = "AdvancedSetup";
         options.Children.Add(manual.Space(0, 10, 0, 4));
