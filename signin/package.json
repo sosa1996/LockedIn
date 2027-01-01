@@ -1,0 +1,6 @@
+{
+  "name": "lockedin-google-signin",
+  "private": true,
+  "type": "module",
+  "engines": { "node": "24.x" }
+}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="How LockedIn handles Google and Microsoft access, local mail, sign-in tokens and data removal.">
+  <title>Privacy policy — LockedIn</title>
+  <link rel="icon" href="/icon.png">
+  <link rel="stylesheet" href="/site.css">
+</head>
+<body>
+  <header>
+    <a class="brand" href="/"><img src="/icon.png" width="36" height="36" alt="">LockedIn</a>
+    <nav aria-label="Main"><a href="/privacy">Privacy policy</a><a href="https://github.com/sosa1996/LockedIn">GitHub</a></nav>
+  </header>
+  <main>
+    <article>
+      <p class="kicker">LockedIn for Windows</p>
+      <h1>Privacy policy</h1>
+      <p class="muted">Effective 31 December 2026</p>
+      <p>LockedIn is a Windows mail and calendar app maintained by <a href="https://github.com/sosa1996/LockedIn">sosa1996</a>. This policy covers the app, this website and the LockedIn Google sign-in service.</p>
+      <h2>What the app accesses and why</h2>
+      <p>When you connect a mailbox, LockedIn uses the account address and identity to show the right inbox. It downloads, indexes and displays messages, attachments, sender and recipient details, folders, labels and flags on your PC. It uses those details for search, notifications, local contact suggestions and the actions and rules you choose.</p>
+      <ul>
+        <li><strong>Gmail.</strong> Mail access (<code>gmail.modify</code>) lets the app read, compose and send mail, edit drafts, organize messages, mark them read and move them to trash.</li>
+        <li><strong>Calendar.</strong> When you add a Google account, LockedIn requests calendar access (<code>calendar.events.owned</code>) alongside mail access. With your permission it can read, create, update and delete events on calendars you own. It syncs your primary calendar by default. Event details can include dates, attendees, notes and locations.</li>
+        <li><strong>Automatic replies.</strong> With your separate permission (<code>gmail.settings.basic</code>), LockedIn reads and updates Gmail vacation settings, including the dates and reply text you choose.</li>
+      </ul>
+      <p>For Microsoft accounts, the app requests identity, mail and primary calendar access by default. It asks separately about automatic replies and shared mailboxes. Other accounts connect to their configured mail servers.</p>
+      <h2>Where your information goes</h2>
+      <p>You sign in to Google in your browser. The browser returns an authorization code to LockedIn on your own PC. For the hosted Google connection, the app sends that code and a verification value, or a refresh token for renewal, plus a signed proof over HTTPS to the LockedIn service hosted by Vercel. The service exchanges them with Google and returns tokens to the app. It processes them in memory and does not save or log the codes or tokens. The private signing key stays on your PC. Google does not give LockedIn your Google password.</p>
+      <p>The sign-in service never requests mailbox or calendar content. LockedIn on your PC communicates directly with the provider to sync data, deliver mail to recipients and carry out your actions. Microsoft sign-in and older personal Google connections communicate directly with their providers.</p>
+      <p>Vercel provides hosting and may process network information such as IP address, time, path and response status for operation and security under its <a href="https://vercel.com/legal/privacy-policy">privacy policy</a>. These pages use no advertising or analytics scripts. Loading remote images in email can tell image hosts your IP address and when you read mail. Control this under Settings → Privacy. External links open in your browser and are subject to the destination’s policies.</p>
+      <h2>Storage and removal</h2>
+      <p>The local profile uses an encrypted database. Windows protects the profile key and saved sign-in credentials for your Windows user. Access tokens are used in memory. Credentials for renewal remain on the PC until you replace or remove the connection. Windows notifications can show previews. Saved attachments and exported files are outside this protection.</p>
+      <p>Remove an account under <strong>Settings → Accounts</strong> to delete its saved connection and local mailbox cache. Save needed local items first. This leaves mail at your provider. To withdraw Google’s authorization, remove LockedIn from <a href="https://myaccount.google.com/connections">your Google connections</a>. You can reconnect later. Uninstalling leaves the local profile in place. To erase all local app data, exit the app and remove the LockedIn profile folder and any exports or backups you made. See the <a href="https://github.com/sosa1996/LockedIn/blob/main/docs/Guide.md#data-updates-and-uninstall">Windows storage guide</a>.</p>
+      <h2>Limits on use</h2>
+      <p>LockedIn does not sell personal data, use it for ads, train generalized AI models with it or provide it to data brokers. Google data is used only for the user-facing features described here. LockedIn’s use and transfer of information received from Google APIs adheres to the <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API Services User Data Policy</a>, including its Limited Use requirements.</p>
+      <h2>Questions and changes</h2>
+      <p>For help with privacy, deletion or this policy, contact the maintainer through <a href="https://github.com/sosa1996/LockedIn/issues">LockedIn support</a>. Issues are public. Never post account details, messages, codes or tokens. Changes to this policy will be published on this page with a new effective date.</p>
+    </article>
+  </main>
+  <footer>
+    <a class="brand" href="/"><img src="/icon.png" width="24" height="24" alt="">LockedIn</a>
+    <nav aria-label="More"><a href="/privacy">Privacy policy</a><a href="https://github.com/sosa1996/LockedIn/issues">Support</a></nav>
+  </footer>
+</body>
+</html>

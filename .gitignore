@@ -19,6 +19,8 @@ artifacts/
 *.dll
 *.zip
 .env*
+.vercel/
+node_modules/
 **/credentials*.json
 **/client_secret*.json
 **/LockedIn.json

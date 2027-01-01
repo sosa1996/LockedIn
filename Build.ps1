@@ -23,30 +23,45 @@ if ($microsoftOnly) {
 Push-Location -LiteralPath $PSScriptRoot
 try {
     . .\scripts\Env.ps1
+    $googleHost = ''
     if ($microsoftOnly) {
         # Public Microsoft distribution never consumes a local Google registration.
         $issuedId = & .\scripts\MicrosoftRegistration.ps1 -ManifestPath $MicrosoftManifest
         $clients = & .\scripts\ProviderIds.ps1 -Candidate @{Microsoft=$issuedId}
         Write-Host 'Validated Microsoft desktop registration for personal and organizational accounts.'
     } else {
-        $clients = & .\scripts\ProviderIds.ps1 -RequireBoth:($RequireBrowserSignIn -or $GooglePreview)
+        $clients = & .\scripts\ProviderIds.ps1 -RequireBoth:($RequireBrowserSignIn -or $GooglePreview) -Hosted:$RequireBrowserSignIn
+        if ($RequireBrowserSignIn) {
+            $hostFile = Get-Item -LiteralPath '.local/Google.host' -ErrorAction Stop
+            if ($hostFile.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $hostFile.Length -gt 255) {
+                throw 'Expected a public sign-in hostname.'
+            }
+            $googleHost = [IO.File]::ReadAllText($hostFile.FullName).Trim()
+            if ($googleHost.Length -gt 253 -or $googleHost -cnotmatch '\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z') {
+                throw 'Use a lowercase DNS hostname only, without a scheme, path, port or credentials.'
+            }
+            if (Test-Path -LiteralPath '.local/Google.mailbox' -PathType Leaf) {
+                $old = & .\scripts\ProviderIds.ps1
+                if ($clients.Google -ceq $old.Google) { throw 'Use a separate hosted Google client.' }
+            }
+        }
     }
     # Some Google desktop clients require the owner credential at both token exchanges.
     # This marker is a policy choice. No private client material enters MSBuild.
     $mailboxOnly = $false
-    if ($clients.Google -and (Test-Path -LiteralPath '.local/Google.mailbox' -PathType Leaf)) {
+    if (!$RequireBrowserSignIn -and $clients.Google -and (Test-Path -LiteralPath '.local/Google.mailbox' -PathType Leaf)) {
         $mode = Get-Item -LiteralPath '.local/Google.mailbox'
         if ($mode.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or $mode.Length -gt 32 -or
             [IO.File]::ReadAllText($mode.FullName).Trim() -cne 'required') { throw 'Invalid Google mailbox setting.' }
         $mailboxOnly = $true
-        if ($RequireBrowserSignIn) { throw 'A mailbox-only Google registration cannot enable public sign-in. See docs/Publisher.md.' }
         Write-Host 'Google requires a one-time connection on the owner PC.'
     }
     if ($GooglePreview -and -not $mailboxOnly) {
         throw 'The Google preview needs both public IDs and the per-mailbox registration marker.'
     }
     $providerArgs = @("-p:LockedInMicrosoftDesktopId=$($clients.Microsoft)", "-p:LockedInGoogleDesktopId=$($clients.Google)",
-        "-p:LockedInGoogleMailboxOnly=$mailboxOnly", "-p:LockedInMicrosoftDistribution=$microsoftOnly")
+        "-p:LockedInGoogleMailboxOnly=$mailboxOnly", "-p:LockedInMicrosoftDistribution=$microsoftOnly",
+        "-p:LockedInGoogleSignInHost=$googleHost")
     & .\scripts\Rust.ps1 -Test:(-not $CompileOnly)
     $tests = '.\tests\LockedIn.Tests.csproj'
     $testHost = '.\tests\bin\Release\net10.0-windows\win-x64\LockedIn.Tests.exe'
@@ -67,11 +82,12 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "Tests failed ($LASTEXITCODE)." }
     $work = [IO.Directory]::CreateDirectory((Join-Path $root 'artifacts/publish')).FullName
     $releaseFolder = 'artifacts/Release'
-    if ($GooglePreview) {
+    if ($GooglePreview -or $RequireBrowserSignIn) {
         # Keep the known-working Microsoft release runnable during local testing.
         $version = ([xml](Get-Content -LiteralPath .\Directory.Build.props -Raw)).Project.PropertyGroup.Version
         if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid release version.' }
-        $releaseFolder = "artifacts/Release-$version-Google"
+        $flavor = if ($GooglePreview) { 'Google' } else { 'Hosted' }
+        $releaseFolder = "artifacts/Release-$version-$flavor"
     }
     $release = [IO.Directory]::CreateDirectory((Join-Path $root $releaseFolder)).FullName
     if ((Get-Item -LiteralPath $release).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {

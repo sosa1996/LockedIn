@@ -1,21 +1,40 @@
 # LockedIn security and privacy review
 
-Reviewed for the Windows x64 1.7.3 preview, 30 December 2026 UTC. Scope covered the application source, installer, build dependencies and controlled tests. This is an engineering review. It does not establish absence of vulnerabilities, replace an independent assessment or certify production use.
+Reviewed for Windows x64 build 1.7.4 on 31 December 2026 UTC. Scope covered the application source, installer, build dependencies and controlled tests. This is an engineering review. It does not establish absence of vulnerabilities, replace an independent assessment or certify production use.
 
 ## Network boundaries
 
 | Operation | Destination and controls |
 |---|---|
-| Offline UI and message display | WPF rendering without a WebView. AngleSharp is used as a parser, with scripting off and no resource loader. Offline mode blocks picture requests. There are no sponsored entries, analytics SDKs, tracking identifiers added by the app, automatic link checks or developer relay. Legitimate newsletters stay in the mailbox. |
+| Offline UI and message display | WPF rendering without a WebView. AngleSharp is used as a parser, with scripting off and no resource loader. Offline mode blocks picture requests. There are no sponsored entries, analytics SDKs, tracking identifiers added by the app, automatic link checks or forwarding of mail through a developer service. Legitimate newsletters stay in the mailbox. |
 | Microsoft | System browser and token exchange at login.microsoftonline.com. Bearer requests restricted to HTTPS graph.microsoft.com/v1.0. Microsoft large-file sessions permit the returned HTTPS outlook.office.com API attachment session address without forwarding the Graph token. |
-| Google | System browser at accounts.google.com, tokens at oauth2.googleapis.com. Data requests restricted to the Gmail API and its send upload on gmail.googleapis.com and primary calendar API on www.googleapis.com. |
+| Google | System browser at accounts.google.com. The hosted build exchanges and renews tokens through its fixed sign-in service at lockedin-mail-desktop.vercel.app. Personal registrations exchange directly with oauth2.googleapis.com. Data requests restricted to the Gmail API and its send upload on gmail.googleapis.com and primary calendar API on www.googleapis.com. |
 | Other accounts | Configured IMAP, SMTP or POP3 hosts. MailKit uses TLS 1.2 or 1.3 with certificate and revocation checks. STARTTLS is mandatory when selected. Do not enter credentials for a server you cannot identify. |
 | Explicit link opening | Eligible HTTPS destinations are shown for confirmation and open outside LockedIn. A link can still lead to a malicious, personalized or tracking site. An external site receives the normal browser request. |
 | Updates | Opt-in checks of a selected local fixed-drive directory. No update server calls. NuGet restore and advisory checks occur at build time. |
 
-The OAuth implementation follows [native app redirects and PKCE](https://www.rfc-editor.org/rfc/rfc8252) using direct token exchanges. This avoids depending on the [MSAL telemetry configuration](https://learn.microsoft.com/en-us/entra/msal/dotnet/resources/telemetry-overview). A random port is bound exclusively to IPv4 loopback for sign-in. Microsoft’s localhost redirect also listens on IPv6 loopback when available. Each attempt uses new state and a new S256 challenge. The callback validates the path, authority and state, accepts exactly one code or error and closes competing connections. New accounts use the provider's mailbox profile. Microsoft also checks inbox access. Reconnecting requires a matching identity. The loopback browser response shows success only after saving, includes no mailbox information or tokens, and disables caching. A nonce-restricted script clears the query from the current history entry, then asks the browser to close a single-entry tab after success. Some browsers block scripts or leave the tab open. A typed login hint is sent to the chosen provider. The provider profile must match the address, Microsoft user principal name, or a Microsoft-reported SMTP alias. Alias validation does not grant send-as permissions. The app saves Microsoft's Graph user ID in the encrypted profile after Inbox verification and requires the same ID on reconnect. The publisher build can contain public desktop client IDs only. See [publisher setup](Publisher.md). Separate provider setup uses Windows DPAPI inside the encrypted vault. The Google importer ignores endpoint instructions and accepts only installed-client data. Personal mode registrations stay with one mailbox and never become defaults for new sign-ins. Keep downloaded JSON files private. Removing an account does not remove separately saved app settings. HTTPS responses are size limited and do not automatically follow redirects or store cookies. Optional permissions are described in [Design.md](Design.md).
+The OAuth implementation follows [native app redirects and PKCE](https://www.rfc-editor.org/rfc/rfc8252). This avoids depending on the [MSAL telemetry configuration](https://learn.microsoft.com/en-us/entra/msal/dotnet/resources/telemetry-overview). A random port is bound exclusively to IPv4 loopback for sign-in. Microsoft’s localhost redirect also listens on IPv6 loopback when available. Each attempt uses new state and a new S256 challenge. The callback validates the path, authority and state, accepts exactly one code or error and closes competing connections. New accounts use the provider's mailbox profile. Microsoft also checks inbox access. Reconnecting requires a matching identity. The loopback browser response shows success only after saving, includes no mailbox information or tokens, and disables caching. A nonce-restricted script clears the query from the current history entry, then asks the browser to close a single-entry tab after success. Some browsers block scripts or leave the tab open. A typed login hint is sent to the chosen provider. The provider profile must match the address, Microsoft user principal name, or a Microsoft-reported SMTP alias. Alias validation does not grant send-as permissions. The app saves Microsoft's Graph user ID in the encrypted profile after Inbox verification and requires the same ID on reconnect. The publisher build contains public desktop client IDs and the sign-in hostname. See [publisher setup](Publisher.md). Separate provider setup uses Windows DPAPI inside the encrypted vault. The Google importer ignores endpoint instructions and accepts only installed-client data. Personal mode registrations stay with one mailbox and never become defaults for new sign-ins. Keep downloaded JSON files private. Removing an account does not remove separately saved app settings. HTTPS responses are size limited and do not automatically follow redirects or store cookies. Optional permissions are described in [Design.md](Design.md).
 
-### Google setup for one PC
+### Hosted Google sign-in
+
+The Windows build uses a separate Google Desktop registration.
+Its secret stays in sensitive production configuration on Vercel and is sent only to Google's token endpoint.
+The desktop app sends an authorization code and PKCE verifier or a refresh token over HTTPS to the fixed service.
+Every exchange includes an ES256 proof for Google's token endpoint.
+The device keeps a different private key for each connection in its Windows protected credentials.
+The service verifies the proof, validates the grant and sends an allowlisted form to Google.
+It never receives the private key, browser password, messages or calendar events.
+It handles codes and tokens in memory, sets no-store headers and does not log request bodies or pass through provider diagnostics.
+Hosting infrastructure can process request metadata.
+See the [privacy policy](https://lockedin-mail-desktop.vercel.app/privacy).
+
+A hosted service that handles bearer tokens is a trusted part of the sign-in path.
+Proof of possession for renewals does not prevent a compromised service from using a live access token.
+Protect the production project, restrict deploy access, review every deployment and keep request bodies, response bodies and authentication headers out of monitoring tools.
+Remove the account to delete its local credentials.
+Revoke the app in your [Google connections](https://myaccount.google.com/connections) to withdraw access at Google.
+
+### Legacy Google setup for one PC
 
 For a Google desktop client that requires an app credential, the publisher can prepare one Windows profile with `--setup-google`. This separate window runs without the mail service. It accepts masked input and checks the local folder, client ID and credential format. It stores one DPAPI CurrentUser value inside the encrypted database. There is no credential file to package. A normal sign-in uses this value only in a TLS form post to `https://oauth2.googleapis.com/token`. The HTTP handler disables redirects. The browser URL, account data, cloud APIs, build inputs and updates never receive the app credential.
 

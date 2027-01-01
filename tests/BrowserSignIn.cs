@@ -67,14 +67,15 @@ internal static partial class Program
             Check((DesktopClient.Local(main.vault, provider) == null) == (DesktopClient.MicrosoftDistribution || PublicClient(provider) != null),
                 provider + " sign-in uses a bundled ID directly when present, without saving a local override");
         using var browser = new HttpClient(new HttpClientHandler { UseProxy = false, AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(8) };
-        void Exercise(bool gmail, string scenario, string? typed = null, bool calendar = false)
+        void Exercise(bool gmail, string scenario, string? typed = null)
         {
+            bool calendar = main.prefs.RemoteCalendar;
             var client = gmail ? google : ms;
             var address = typed != null && scenario != "wrong" ? typed : gmail ? "gmail@example.invalid" : "ms@example.invalid";
             string challenge = "", redirect = "";
             bool valid = false;
             bool denied = scenario == "deny";
-            bool success = scenario == "ok";
+            bool success = scenario is "ok" or "no-calendar";
             bool cancel = scenario == "cancel";
             bool offline = scenario == "offline";
             var simulated = new Simulated((request, body) =>
@@ -83,10 +84,13 @@ internal static partial class Program
                 if (uri.AbsolutePath.EndsWith("/token"))
                 {
                     var fields = HttpUtility.ParseQueryString(body);
-                    valid &= uri.Host == (gmail ? "oauth2.googleapis.com" : "login.microsoftonline.com") &&
+                    bool hosted = gmail && DesktopClient.HostedGoogle;
+                    valid &= uri.Host == (hosted ? DesktopClient.GoogleSignInHost : gmail ? "oauth2.googleapis.com" : "login.microsoftonline.com") &&
+                        request.Headers.Contains("DPoP") == hosted && (!hosted || uri.AbsolutePath == "/api/google/token") &&
                         fields["code"] == "test-code" && fields["redirect_uri"] == redirect && fields["client_id"] == client.Id &&
                         fields["client_secret"] == (gmail && google.Secret.Length > 0 ? google.Secret : null) &&
-                        (gmail || uri.AbsolutePath == "/common/oauth2/v2.0/token") &&
+                        (gmail || uri.AbsolutePath == "/common/oauth2/v2.0/token" &&
+                            fields["scope"] == "offline_access User.Read Mail.ReadWrite Mail.Send" + (calendar ? " Calendars.ReadWrite" : "")) &&
                         Network.B64(SHA256.HashData(Encoding.ASCII.GetBytes(fields["code_verifier"]!))) == challenge;
                     if (scenario == "client")
                         return ReplyJson(new { error = "invalid_client", error_description = "private-server-detail" }, System.Net.HttpStatusCode.BadRequest);
@@ -192,8 +196,7 @@ internal static partial class Program
             sheet.ContentRendered += (_, _) =>
             {
                 var provider = Controls<Button>(sheet.Body).Single(b => b.Name == (gmail ? "GoogleSignIn" : "MicrosoftSignIn"));
-                if (calendar)
-                    Controls<CheckBox>(sheet.Body).Single(c => c.Name == "SignInCalendar").IsChecked = true;
+                Check(!Controls<CheckBox>(sheet.Body).Any(c => c.IsVisible), "provider picker has no calendar checkbox");
                 if (typed != null)
                 {
                     Controls<TextBox>(sheet.Body).Single(t => t.Name == "EmailAddress").Text = typed;
@@ -222,15 +225,14 @@ internal static partial class Program
                 Await(returned);
             Check(added == success && (offline ? !opened : cancel ? opened : returned?.Result == true && valid) &&
                 (cancel || offline || denied ? simulated.Requests.Count == 0 :
-                    scenario is "partial" or "client" or "no-calendar" ? simulated.Requests.Count == 1 : simulated.Requests.Count >= 2) &&
-                (scenario != "no-calendar" || sheet.Error.Text.Contains("optional permission") && !main.vault.Accounts().Any(a => a.Email == address)) &&
+                    scenario is "partial" or "client" ? simulated.Requests.Count == 1 : simulated.Requests.Count >= 2) &&
                 (scenario != "partial" || sheet.Error.Text.Contains("Mail access is incomplete")) &&
                 (scenario != "client" || sheet.Error.Text.Contains("Check for an update") && !sheet.Error.Text.Contains("private-server-detail") && !sheet.Error.Text.Contains("client")) &&
                 (scenario is not ("no-inbox" or "unlicensed") || sheet.Error.Text.Contains("open this inbox")) &&
                 (scenario != "blocked" || sheet.Error.Text.Contains("administrator") && !sheet.Error.Text.Contains("hidden")) &&
                 (scenario != "missing-id" || sheet.Error.Text.Contains("verify the same account")) &&
                 (gmail || !denied || sheet.Error.Text.Contains("administrator approval")) &&
-                (!success || sheet.Tag is Account a && a.Email == address && a.SyncCalendar == calendar && !a.VacationPermission &&
+                (!success || sheet.Tag is Account a && a.Email == address && a.SyncCalendar == (calendar && scenario != "no-calendar") && !a.VacationPermission &&
                     (gmail || a.Display == "Test User" && a.MicrosoftUserId == "user-" + address) &&
                     main.account == a.Id && main.folder == Folders.Inbox && main.page == LockedIn.Page.Mail) &&
                 (scenario != "wrong" || sheet.Error.Text.Contains("different address")),
@@ -278,28 +280,23 @@ internal static partial class Program
                 main.vault.Value<long>("SELECT COUNT(*) FROM kv WHERE kind IN ('oauth-client','google-once')") == 0,
                 "Microsoft button completes sign-in on a clean installation without a local registration or app secret");
         }
-        bool microsoftCalendar = DesktopClient.Bundled(Provider.Microsoft) != null;
-        bool googleCalendar = DesktopClient.Bundled(Provider.Google) != null;
-        if (microsoftCalendar)
-        {
-            Exercise(false, "no-calendar", "calendar-test@outlook.com", calendar: true);
-            Exercise(false, "ok", "calendar-test@outlook.com", calendar: true);
-            Check(main.vault.Accounts().Single(a => a.SyncCalendar).Email == "calendar-test@outlook.com" &&
-                !main.vault.Accounts().Single(a => a.Id == main.prefs.DefaultAccount).SyncCalendar,
-                "calendar consent is opt-in per mailbox, persisted only after the grant and Inbox check");
-        }
+        Exercise(false, "no-calendar", "calendar-test@outlook.com");
+        Check(!main.vault.Accounts().Single(a => a.Email == "calendar-test@outlook.com").SyncCalendar &&
+            main.vault.Accounts().Single(a => a.Id == main.prefs.DefaultAccount).SyncCalendar,
+            "Microsoft syncs calendars by default and retains verified mail when calendar access is declined");
         // Provision a separate synthetic override only for the subsequent Google regression tests.
         if (DesktopClient.MicrosoftDistribution)
             google.Save(main.vault, Provider.Google);
-        if (googleCalendar)
-        {
-            Exercise(true, "no-calendar", "calendar-test@gmail.com", calendar: true);
-            Exercise(true, "ok", "calendar-test@gmail.com", calendar: true);
-            Check(main.vault.Accounts().Single(a => a.Provider == Provider.Google && a.SyncCalendar).Email == "calendar-test@gmail.com" &&
-                !main.vault.Accounts().Single(a => a.Id == main.prefs.DefaultAccount).SyncCalendar,
-                "opting into Google calendar leaves the existing Microsoft account unchanged");
-        }
+        Exercise(true, "no-calendar", "calendar-test@gmail.com");
         Exercise(true, "ok");
+        Check(!main.vault.Accounts().Single(a => a.Email == "calendar-test@gmail.com").SyncCalendar &&
+            main.vault.Accounts().Single(a => a.Email == "gmail@example.invalid").SyncCalendar,
+            "Google saves the granted calendar permission independently for each new account");
+        main.prefs.RemoteCalendar = false;
+        Exercise(true, "ok", "mail-only@gmail.com");
+        main.prefs.RemoteCalendar = true;
+        Check(!main.vault.Accounts().Single(a => a.Email == "mail-only@gmail.com").SyncCalendar,
+            "disabling calendar sync globally also suppresses the calendar consent request");
         Exercise(true, "duplicate");
         Exercise(false, "deny");
         Exercise(true, "missing");
@@ -317,8 +314,15 @@ internal static partial class Program
         Exercise(true, "wrong", "mismatch@gmail.com");
         Exercise(false, "wrong", "mismatch@hotmail.com");
         var accounts = main.vault.Accounts();
-        Check(accounts.Count == 5 + (microsoftCalendar ? 1 : 0) + (googleCalendar ? 1 : 0) &&
-            accounts.All(a => main.vault.Secrets(a.Id).Refresh == "ok") &&
+        if (DesktopClient.HostedGoogle)
+        {
+            var devices = accounts.Where(a => a.Provider == Provider.Google).Select(a => main.vault.Secrets(a.Id)).ToList();
+            Check(devices.Count >= 2 && devices.All(c => c.Device != null && c.ClientSecret.Length == 0) &&
+                devices.Select(c => c.Device!.PrivateKey).Distinct().Count() == devices.Count,
+                "multiple fresh Google mailboxes get separate Windows-protected device keys without publisher input");
+        }
+        Check(accounts.Count == 8 &&
+            accounts.All(a => main.vault.Secrets(a.Id).Refresh == (a.Email.StartsWith("calendar-test@") ? "no-calendar" : "ok")) &&
             accounts.Single(a => a.Id == main.prefs.DefaultAccount).Provider == Provider.Microsoft,
             "only verified mailboxes saved, duplicates preserve credentials and first account stays default");
         var wrong = accounts.First() with
@@ -353,7 +357,7 @@ internal static partial class Program
             Check((DesktopClient.GoogleMailboxOnly || DesktopClient.Bundled(Provider.Google) == null) &&
                 DesktopClient.Find(home.vault, Provider.Microsoft) is { Secret.Length: 0, MicrosoftPersonalOnly: false } &&
                 Controls<Button>(picker.Body).Count(b => b.Name == "MicrosoftSignIn" && b.IsVisible) == 1 &&
-                Controls<CheckBox>(picker.Body).Single(b => b.Name == "SignInCalendar") is { IsVisible: true, IsChecked: false } &&
+                !Controls<CheckBox>(picker.Body).Any(b => b.IsVisible) &&
                 !Controls<Button>(picker.Body).Any(b => b.Name == "GoogleSignIn") &&
                 !Controls<PasswordBox>(picker.Body).Any() && Controls<TextBox>(picker.Body).Count() == 1,
                 "a fresh PC offers Microsoft without a disabled Google button or publisher input");

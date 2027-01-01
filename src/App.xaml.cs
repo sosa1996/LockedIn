@@ -106,7 +106,8 @@ public partial class App : Application
                 (false, true) => "google",
                 _ => "none"
             };
-            Shutdown((option == "--verify-provider-ids" ? included == "both" : option == "--verify-provider-set=" + included) ? 0 : 14);
+            Shutdown((option == "--verify-provider-ids" ? included == "both" && DesktopClient.HostedGoogle :
+                option == "--verify-provider-set=" + included) ? 0 : 14);
             return;
         }
         if (e.Args is ["--self-test"])

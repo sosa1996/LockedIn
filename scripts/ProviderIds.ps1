@@ -2,6 +2,7 @@
 [CmdletBinding()]
 param(
     [switch]$RequireBoth,
+    [switch]$Hosted,
     [hashtable]$Candidate,
     [string]$Directory = (Join-Path (Split-Path -Parent $PSScriptRoot) '.local')
 )
@@ -14,7 +15,8 @@ foreach ($provider in @('Microsoft','Google')) {
         $value = ([string]$Candidate[$provider]).Trim()
         if ($value.Length -eq 0 -and -not $RequireBoth) { continue }
     } else {
-        $path = Join-Path $Directory "$provider.id"
+        $file = if ($Hosted -and $provider -eq 'Google') { 'Google.hosted.id' } else { "$provider.id" }
+        $path = Join-Path $Directory $file
         if (-not (Test-Path -LiteralPath $path -PathType Leaf)) {
             if ($RequireBoth) { throw "Missing $provider desktop app ID. See docs/Publisher.md." }
             Write-Host "$provider sign-in requires a local registration in this build."

@@ -43,6 +43,11 @@ internal static partial class Program
             Ui.ApplyTheme(new Preferences { Theme = Theme.Light, Arabic = false });
             bool fallback = managed || args.Contains("--expect-fallback");
             Check(RustCore.Enabled != fallback, fallback ? "Managed fallback active" : "Verified Rust library loaded and ABI matched");
+            if (args is ["--hosted-google-probe"])
+            {
+                Task.Run(HostedGoogleProbe).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args.Contains("--favorites"))
             {
                 using var offline = new OfflineTraffic();

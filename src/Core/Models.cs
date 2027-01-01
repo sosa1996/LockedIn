@@ -133,6 +133,9 @@ public record Account
 
 public record Credentials(string Password = "", string Refresh = "", string ClientSecret = "", string OutPassword = "")
 {
+    // This record is serialized only inside the Windows-protected credential.
+    [System.Text.Json.Serialization.JsonInclude]
+    internal GoogleDevice? Device { get; init; }
     public override string ToString() => nameof(Credentials);
 }
 public record Identity(string Account, string Address, string Name)

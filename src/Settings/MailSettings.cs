@@ -83,16 +83,18 @@ public sealed partial class MainWindow
                     : L("Update Google app credentials", "تحديث بيانات اعتماد تطبيق Google"),
                     () => ConnectAdvanced(parent.GoogleOwnerDialog(this, DesktopClient.Bundled(Provider.Google)!, mailbox)), SettingsIcon));
             }
-            setup.Children.Add(ActionButton(L("Google Personal mode", "الوضع الشخصي في Google"), () =>
-                ConnectAdvanced(parent.ClientSetup(this, Provider.Google, new Account { Provider = Provider.Google, PersonalOAuth = true }, "")), SettingsIcon));
+            if (!DesktopClient.HostedGoogle)
+                setup.Children.Add(ActionButton(L("Google Personal mode", "الوضع الشخصي في Google"), () =>
+                    ConnectAdvanced(parent.ClientSetup(this, Provider.Google, new Account { Provider = Provider.Google, PersonalOAuth = true }, "")), SettingsIcon));
             setup.Children.Add(ActionButton(L("Gmail with an app password", "Gmail بكلمة مرور تطبيق"), () =>
                 ConnectAdvanced(parent.GmailSetup(this, "")), MailIcon));
             foreach (var account in Accounts.Where(x => x.PersonalOAuth && x.Provider == Provider.Google && !DesktopClient.IsMailboxClient(x.ClientId)))
                 setup.Children.Add(ActionButton(L("Replace registration for ", "استبدال تسجيل ") + account.Address, () =>
                     ConnectAdvanced(parent.ClientSetup(this, Provider.Google, account)), SettingsIcon));
             foreach (var provider in new[] { Provider.Microsoft, Provider.Google })
-                setup.Children.Add(ActionButton(provider + " · " + L("Sign-in setup", "إعداد تسجيل الدخول"),
-                    () => parent.ClientSetup(this, provider).ShowDialog(), SettingsIcon));
+                if (!DesktopClient.HostedGoogle || DesktopClient.Bundled(provider) == null)
+                    setup.Children.Add(ActionButton(provider + " · " + L("Sign-in setup", "إعداد تسجيل الدخول"),
+                        () => parent.ClientSetup(this, provider).ShowDialog(), SettingsIcon));
             Add(new Expander
             {
                 Name = "AdvancedProviders",

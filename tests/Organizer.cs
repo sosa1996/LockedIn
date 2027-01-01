@@ -184,7 +184,28 @@ internal static partial class Program
     }
     static partial void OtherViews(MainWindow main)
     {
-        var t = DateTime.Today.AddHours(10);
+        // Use a full Monday–Sunday week so work-week coverage is independent
+        // of the test machine's clock, including runs on a weekend.
+        var monday = new DateTime(2027, 1, 4);
+        var t = monday.AddDays(3).AddHours(10);
+        main.shownDay = t.Date;
+        var notice = Controls<TextBlock>(main).FirstOrDefault(x => x.IsVisible && x.Text.StartsWith("Sending canceled."));
+        if (notice?.Parent is Grid row)
+            row.Children.OfType<Button>().Single(b => Grid.GetColumn(b) == 2).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        (int Day, double Hour, double Duration, string Title)[] week =
+        [
+            (0, 9, 1, "Team kickoff"), (0, 12.5, 1, "Lunch with Mina"), (0, 14, 1.5, "Focus time"),
+            (1, 10, 1.5, "Product workshop"), (1, 13, 1, "Studio booking"),
+            (2, 8.5, 1, "Interviews"), (2, 11, 1, "Research recap"), (2, 14, 1, "Budget review"),
+            (3, 14.5, 1, "Client call"), (4, 10, 0.75, "Design review"), (4, 13, 1.5, "Team demo"),
+            (5, 9.5, 2, "Photo walk"), (6, 11, 1.5, "Brunch")
+        ];
+        foreach (var (day, hour, duration, title) in week)
+        {
+            var start = monday.AddDays(day).AddHours(hour);
+            var entry = new AgendaItem { Title = title, Start = start, End = start.AddHours(duration) };
+            main.vault.Put("event", entry.Id, entry);
+        }
         var eventData = new AgendaItem { Title = "Planning session", Start = t, End = t.AddHours(1), Place = "Conference room", Repeat = Repeat.Weekly };
         main.vault.Put("event", eventData.Id, eventData);
         var later = eventData with
@@ -212,6 +233,8 @@ internal static partial class Program
         main.Navigate(Page.People);
         main.Navigate(Page.Calendar);
         Pump();
+        Check(week.All(entry => Controls<TextBlock>(main).Any(x => x.Text.Contains(entry.Title))),
+            "week view lays out events on all seven days");
         Capture((FrameworkElement)main.Content, "week");
         var dialog = Invisible(main.EventForm(null, t, "Calendar"));
         Capture((FrameworkElement)dialog.Content, "event");

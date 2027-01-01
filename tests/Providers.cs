@@ -42,6 +42,7 @@ internal static partial class Program
         var ms = new Account { Email = "ms@example.invalid", Provider = Provider.Microsoft, ClientId = Guid.NewGuid().ToString() };
         var g = new Account { Email = "gmail@example.invalid", Provider = Provider.Google, ClientId = "test.apps.googleusercontent.com" };
         await OAuthLifecycle(ms, g);
+        await HostedGoogleTests();
         var api = new ApiClient(ms, "dummy");
         Check(api.Allowed(new Uri(ApiClient.Graph + "me/mailFolders")) && !api.Allowed(new Uri("http://graph.microsoft.com/v1.0/")) &&
             !api.Allowed(new Uri("https://graph.microsoft.com.example.invalid/v1.0/")) && !api.Allowed(new Uri(ApiClient.Gmail)), "Graph tokens never attach to cleartext or other hosts");

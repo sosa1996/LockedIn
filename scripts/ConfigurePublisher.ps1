@@ -164,6 +164,5 @@ foreach ($name in 'Microsoft','Google') {
         [IO.File]::Move($stage, $path, $true)
     }
 }
-$both = [bool]($ids.Microsoft -and $ids.Google -and -not (Test-Path -LiteralPath (Join-Path $configFolder 'Google.mailbox')))
-& (Join-Path $project 'Build.ps1') -RequireBrowserSignIn:$both -Audit -LoadTest
+& (Join-Path $project 'Build.ps1') -Audit -LoadTest
 [void][Windows.MessageBox]::Show('The new copy is in artifacts\Release. Test each configured sign-in with controlled accounts before distribution.', 'LockedIn')

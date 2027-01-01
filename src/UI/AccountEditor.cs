@@ -63,7 +63,7 @@ public sealed partial class MainWindow
             oauth.ShowIf(cloud);
             pass.ShowIf(!cloud);
             sharedField.ShowIf(!isGoogle);
-            syncCal.ShowIf(personal);
+            syncCal.ShowIf(!adding && personal);
             vacation.ShowIf(personal);
             oauthHelp.Text = isGoogle ? L("Sign in at accounts.google.com in your browser.", "سجّل الدخول عبر accounts.google.com في متصفحك.") :
                 L("Sign in through Microsoft. For a shared mailbox, enter your own address above.", "سجّل الدخول عبر Microsoft. لصندوق مشترك أدخل عنوانك الأساسي في الأعلى.");
@@ -123,7 +123,7 @@ public sealed partial class MainWindow
             a.Display = Clean(display.Text, 128);
             a.Enabled = true;
             a.Shared = a.Provider == Provider.Microsoft ? shared.Text.Trim() : "";
-            a.SyncCalendar = a.OAuth && a.Shared == "" && syncCal.IsChecked == true;
+            a.SyncCalendar = !adding && a.OAuth && a.Shared == "" && syncCal.IsChecked == true;
             a.VacationPermission = a.OAuth && a.Shared == "" && vacation.IsChecked == true;
             a.Aliases = aliases.Text.Split([',', ';', '،'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             a.User = username.Text.Trim();
@@ -170,13 +170,18 @@ public sealed partial class MainWindow
     }
     internal bool ShowConnection(Window owner, Sheet sheet)
     {
+        var previous = accounts;
         if (sheet.ShowDialog() == true)
         {
             var connected = (Account)sheet.Tag;
             OpenFolder(connected.Id, Folders.Inbox);
             if (!TestMode)
                 owner.Activate();
-            Toast(L("Connected ", "تم ربط ") + connected.Address);
+            bool mailOnly = connected.OAuth && connected.Shared.Length == 0 && prefs.RemoteCalendar &&
+                !connected.SyncCalendar && !previous.Any(x => x.Id == connected.Id);
+            Toast(mailOnly ? L("Mail connected. Calendar sync is off. You can enable it in Settings → Accounts.",
+                "تم ربط البريد فقط. يمكنك تفعيل مزامنة التقويم من الإعدادات ثم الحسابات.") :
+                L("Connected ", "تم ربط ") + connected.Address);
             if (running)
                 nextFull = 0;
             else

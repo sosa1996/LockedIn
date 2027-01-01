@@ -16,7 +16,7 @@ public static partial class OAuth
     const string GoogleToken = "https://oauth2.googleapis.com/token";
     internal sealed record Verified(ApiClient Session, Credentials Secrets, DateTimeOffset Expires);
     internal static async Task SignIn(Account a, Credentials c, CancellationToken ct, Action<Verified> save,
-        Action<string>? launch = null, HttpClient? transport = null, string hint = "")
+        Action<string>? launch = null, HttpClient? transport = null, string hint = "", bool calendarByDefault = false)
     {
         ct.ThrowIfCancellationRequested();
         ProviderOptions.ValidateClient(a.Provider, a.ClientId);
@@ -79,13 +79,15 @@ public static partial class OAuth
             {
                 if (response.Error.Length != 0)
                     throw AccessProblem(a.Provider, response.Error, false);
+                if (DesktopClient.UsesService(a))
+                    c = c with { Device = GoogleDevice.Create(a, c) };
                 var result = await Exchange(a, c, new()
                 {
                     ["code"] = response.Code,
                     ["redirect_uri"] = redirect,
                     ["code_verifier"] = verifier,
                     ["grant_type"] = "authorization_code"
-                }, timeout.Token, transport).ConfigureAwait(false);
+                }, timeout.Token, transport, calendarByDefault).ConfigureAwait(false);
                 await result.Session.CheckIdentity(timeout.Token, expected).ConfigureAwait(false);
                 ProviderOptions.Validate(a, result.Secrets, true);
                 timeout.Token.ThrowIfCancellationRequested();
@@ -257,28 +259,34 @@ public static partial class OAuth
         }
         catch (Exception ex) when (ex is IOException or OperationCanceledException or SocketException) { }
     }
-    internal static async Task<(ApiClient Session, Credentials Secrets, DateTimeOffset Expires)> Exchange(Account a, Credentials c, Dictionary<string, string> fields, CancellationToken ct, HttpClient? transport = null)
+    internal static async Task<(ApiClient Session, Credentials Secrets, DateTimeOffset Expires)> Exchange(Account a, Credentials c, Dictionary<string, string> fields, CancellationToken ct, HttpClient? transport = null, bool calendarByDefault = false)
     {
         ct.ThrowIfCancellationRequested();
         ProviderOptions.ValidateClient(a.Provider, a.ClientId);
         bool renewal = fields["grant_type"] == "refresh_token";
         var google = a.Provider == Provider.Google;
         fields["client_id"] = a.ClientId;
-        // Never forward a caller-supplied secret or allow one into a Microsoft request.
         fields.Remove("client_secret");
-        if (google && !string.IsNullOrWhiteSpace(c.ClientSecret))
-            fields["client_secret"] = c.ClientSecret;
-        if (!google)
-            fields["scope"] = ProviderOptions.Scope(a);
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(TimeSpan.FromSeconds(90));
-        var content = new FormUrlEncodedContent(fields);
-        fields.Remove("client_secret");
-        using var request = new HttpRequestMessage(HttpMethod.Post, google ? GoogleToken : Microsoft(a) + "token") { Content = content };
-        using var res = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
-        if (!res.IsSuccessStatusCode)
-            throw await TokenFailure(res, a, renewal, timeout.Token).ConfigureAwait(false);
-        var body = JsonSerializer.Deserialize<JsonElement>(await Read(res, 65536, timeout.Token).ConfigureAwait(false), TokenJson);
+        JsonElement body;
+        if (c.Device != null || DesktopClient.UsesService(a))
+            (body, c) = await HostedExchange(a, c, fields, transport ?? Client, timeout.Token).ConfigureAwait(false);
+        else
+        {
+            // Never forward a supplied secret to Microsoft or the hosted service.
+            if (google && !string.IsNullOrWhiteSpace(c.ClientSecret))
+                fields["client_secret"] = c.ClientSecret;
+            if (!google)
+                fields["scope"] = ProviderOptions.Scope(a);
+            var content = new FormUrlEncodedContent(fields);
+            fields.Remove("client_secret");
+            using var request = new HttpRequestMessage(HttpMethod.Post, google ? GoogleToken : Microsoft(a) + "token") { Content = content };
+            using var res = await (transport ?? Client).SendAsync(request, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
+            if (!res.IsSuccessStatusCode)
+                throw await TokenFailure(res, a, renewal, timeout.Token).ConfigureAwait(false);
+            body = JsonSerializer.Deserialize<JsonElement>(await Read(res, 65536, timeout.Token).ConfigureAwait(false), TokenJson);
+        }
         var token = body.Str("access_token");
         string refresh = body.Str("refresh_token");
         if (refresh.Length == 0 && renewal)
@@ -286,7 +294,7 @@ public static partial class OAuth
         if (string.IsNullOrWhiteSpace(refresh) || refresh.Any(char.IsControl) || string.IsNullOrWhiteSpace(token) ||
             token.Any(x => char.IsControl(x) || char.IsWhiteSpace(x)) || !string.Equals(body.Str("token_type"), "Bearer", StringComparison.OrdinalIgnoreCase))
             throw new ReconnectRequired(L("The provider did not grant offline access. Reconnect and allow the requested permissions.", "لم يمنح المزوّد وصولًا دون اتصال. أعد الاتصال وامنح الأذونات المطلوبة."));
-        CheckGrant(a, body);
+        CheckGrant(a, body, !renewal && calendarByDefault);
         int ttl = int.TryParse(body.Str("expires_in"), out int expires) ? Math.Clamp(expires, 30, 86400) : 300;
         return (new ApiClient(a, token, transport), c with
         {

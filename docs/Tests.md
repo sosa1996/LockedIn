@@ -1,12 +1,25 @@
 # Verification record
 
+## Windows build 1.7.4
+
+The Google service tests use synthetic requests, signed device proofs, simulated provider responses and test credentials.
+The live [service check](../scripts/TestGoogleService.mjs) verified the client fingerprint and cache policy.
+Google rejected the deliberately invalid authorization code and refresh token as expected.
+This does not verify successful consent or renewal for a live mailbox.
+
+The off-screen account picker tests cover default calendar permission, mail-only consent, disabled calendar sync and separate keys for different Google mailboxes.
+The inbox and calendar screenshots use synthetic profiles.
+Run the [hosted build checks](Publisher.md#build-and-verify) for this configuration.
+
+## Earlier Windows build 1.7.3
+
 The [plain-text test run](Test-results.txt) records 489 passing checks for the 1.7.3 combined preview on Windows x64, including the optional public PST fixture and the 100,000-item case. A check is an assertion and may cover only one part of a feature. The WPF tests use real controls rendered in off-screen windows. The automated suite uses temporary profiles and leaves personal accounts, production mail services, contacts, the Start menu and startup registration untouched.
 
 Nine additional Rust unit tests passed, including still-image scaling and transparency. The C# fallback passed 481 checks with **--managed --ui --load**, including the archive and database workload. The native-only checks and six Rust WebP assertions are omitted in managed mode. Each of two isolated copies, one without the native library and one with an invalid placeholder, also passed the six core fallback checks. These suites overlap. See [Rust implementation, safety and benchmarks](Rust.md) for comparison methodology and [raw measurements](Benchmark.txt).
 
 ## Reproduce
 
-Use the [build instructions](../README.md) on a Windows desktop with a working DPAPI user profile. Run **.\Build.ps1 -Audit -LoadTest**. The harness creates random test directories under the temporary directory and captures synthetic screenshots under artifacts/previews. The source archive excludes the external fixture. Without it, one check is explicitly skipped. Without -LoadTest, the database load check is omitted. The 100,000-UID IMAP equivalence check still runs.
+Use the [build instructions](Guide.md#build-from-the-source-archive-or-git) on a Windows desktop with a working DPAPI user profile. Run **.\Build.ps1 -Audit -LoadTest**. The harness creates random test directories under the temporary directory and captures synthetic screenshots under artifacts/previews. The source archive excludes the external fixture. Without it, one check is explicitly skipped. Without -LoadTest, the database load check is omitted. The 100,000-UID IMAP equivalence check still runs.
 
 Optional fixture for the PST reader is the [Apache Tika testPST.pst sample](https://github.com/apache/tika/blob/main/tika-parsers/tika-parsers-standard/tika-parsers-standard-modules/tika-parser-microsoft-module/src/test/resources/test-documents/testPST.pst). The importer test looks for .tools/Apache-test.pst with SHA-256 F2A6B1D2CAD00F574E3D1C1211C4B1C854D6526CAEA77213ADC3DA92B7813AE3. The run imported seven messages with zero skipped and verified the original digest afterward. No external fixture is needed to build the client.
 

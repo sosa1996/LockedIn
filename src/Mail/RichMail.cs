@@ -59,8 +59,10 @@ public static class RichMail
             FlowDirection = body.Text.Trim().Length > 0 ? TextDirection(body.Text) : Direction,
             TextAlignment = TextAlignment.Left
         };
-        if (doc.FlowDirection == FlowDirection.RightToLeft)
-            doc.TextAlignment = TextAlignment.Right;
+        // WPF mirrors block alignment for RTL documents. CSS left and right
+        // are physical edges, so convert them once when crossing that boundary.
+        void ApplyStyle(TextElement element, string style, MailArea area) =>
+            FormatElement(element, style, area, graphics, doc.FlowDirection);
         int images = 0;
         var imageCache = new Dictionary<string, BitmapSource?>(StringComparer.OrdinalIgnoreCase);
         var map = parts.Where(p => p.ContentId.Length > 0).GroupBy(x => x.ContentId, StringComparer.OrdinalIgnoreCase).ToDictionary(x => x.Key, g => g.First(), StringComparer.OrdinalIgnoreCase);
@@ -149,7 +151,7 @@ public static class RichMail
                     var caption = new Run(itemPart.Value);
                     text.Inlines.Add(caption);
                     var tokens = itemPart.Style.Length > 0 ? n.Style + ";" + itemPart.Style : n.Style;
-                    ApplyStyle(caption, tokens, inner, graphics);
+                    ApplyStyle(caption, tokens, inner);
                     var leading = tokens.Split(';').LastOrDefault(part => part.StartsWith("line-height:", StringComparison.Ordinal));
                     if (leading != null) line = Math.Max(line, LineSize(leading[12..], caption.FontSize));
                 }
@@ -230,7 +232,7 @@ public static class RichMail
             if (graphics != null) area = graphics.Paint(span, n.Layout, area);
             if (span is Hyperlink && area.Dark != Dark)
                 span.Foreground = area.Dark ? Solid("#9BD3FF") : Solid("#0F62A7");
-            ApplyStyle(span, n.Style, area, graphics);
+            ApplyStyle(span, n.Style, area);
             foreach (var child in n.Children ?? [])
             {
                 if (IsBlock(child.Tag) && span.Inlines.Count > 0)
@@ -260,9 +262,9 @@ public static class RichMail
                     };
                     p.FontWeight = FontWeights.SemiBold;
                 }
-                ApplyStyle(p, style, area, graphics);
+                ApplyStyle(p, style, area);
                 if (graphics != null && nodes.Count == 1 && nodes[0] is { Tag: "label", Layout.Align: { } alignment })
-                    p.TextAlignment = alignment switch { "center" => TextAlignment.Center, "right" => TextAlignment.Right, _ => TextAlignment.Left };
+                    p.TextAlignment = CssAlignment(alignment, doc.FlowDirection);
                 if (mediaRow || nodes.Count == 0 && area.Table) p.FontSize = 1;
                 if (kind == "pre")
                     p.FontFamily = new FontFamily("Consolas");
@@ -306,8 +308,8 @@ public static class RichMail
                         {
                             tableArea = graphics.Paint(table, n.Layout, area.Inside(table.Margin));
                             if (area.Share >= .99) graphics.TemplateWidth(n.Layout?.Width ?? 0, tableArea.Gutter);
-                            table.TextAlignment = doc.FlowDirection == FlowDirection.RightToLeft ? TextAlignment.Right : TextAlignment.Left;
-                            ApplyStyle(table, n.Style, tableArea, graphics);
+                            table.TextAlignment = TextAlignment.Left;
+                            ApplyStyle(table, n.Style, tableArea);
                         }
                         var group = new TableRowGroup();
                         table.RowGroups.Add(group);
@@ -319,7 +321,7 @@ public static class RichMail
                             var row = rows[r];
                             var tr = new TableRow();
                             var rowArea = graphics?.Paint(tr, row.Layout, tableArea) ?? tableArea;
-                            if (graphics != null) ApplyStyle(tr, row.Style, rowArea, graphics);
+                            if (graphics != null) ApplyStyle(tr, row.Style, rowArea);
                             int position = 0;
                             foreach (var cell in cells[r])
                             {
@@ -338,7 +340,7 @@ public static class RichMail
                                     }
                                     cellArea = graphics.Paint(td, cell.Layout, plan!.Area(rowArea, position, td.ColumnSpan).Inside(padding));
                                     position += td.ColumnSpan;
-                                    ApplyStyle(td, cell.Style, cellArea, graphics);
+                                    ApplyStyle(td, cell.Style, cellArea);
                                 }
                                 Blocks(td.Blocks, cell.Children ?? [], cellArea, "p", cell.Style);
                                 if (td.Blocks.Count == 0)
@@ -372,7 +374,7 @@ public static class RichMail
                             var padding = ReaderGraphics.Insets(box, 0, n.Children?.Count > 0);
                             var section = new Section { Margin = box.Margin, Padding = padding };
                             var nested = graphics.Paint(section, box, area.Inside(padding).Inside(box.Margin));
-                            ApplyStyle(section, n.Style, nested, graphics);
+                            ApplyStyle(section, n.Style, nested);
                             Blocks(section.Blocks, n.Children ?? [], nested, n.Tag, n.Style);
                             if (section.Blocks.Count == 0 && box.Painted)
                                 section.Blocks.Add(new Paragraph { Margin = new Thickness(), FontSize = 1 });
@@ -396,7 +398,22 @@ public static class RichMail
             ? spacing * (units ? points ? 96d / 72 : 1 : font) : 0;
     }
 
-    static void ApplyStyle(TextElement el, string style, MailArea area, ReaderGraphics? graphics)
+    static TextAlignment MirrorAlignment(TextAlignment value, FlowDirection flow) =>
+        flow == FlowDirection.LeftToRight ? value : value switch
+        {
+            TextAlignment.Left => TextAlignment.Right,
+            TextAlignment.Right => TextAlignment.Left,
+            _ => value
+        };
+
+    static TextAlignment CssAlignment(string value, FlowDirection flow) => MirrorAlignment(value switch
+    {
+        "center" => TextAlignment.Center,
+        "right" => TextAlignment.Right,
+        _ => TextAlignment.Left
+    }, flow);
+
+    static void FormatElement(TextElement el, string style, MailArea area, ReaderGraphics? graphics, FlowDirection flow)
     {
         if (style.Length == 0) return;
         string? leading = null;
@@ -434,12 +451,7 @@ public static class RichMail
                     };
                     break;
                 case "text-align" when el is Block or TableCell or TableRow:
-                    el.SetValue(Block.TextAlignmentProperty, v switch
-                    {
-                        "center" => TextAlignment.Center,
-                        "right" => TextAlignment.Right,
-                        _ => TextAlignment.Left
-                    });
+                    el.SetValue(Block.TextAlignmentProperty, CssAlignment(v, flow));
                     break;
             }
         }
@@ -551,7 +563,7 @@ public static class RichMail
                 switch (block)
                 {
                     case Paragraph p:
-                        s.Append("<p style=\"margin:0 0 6px;text-align:").Append(p.TextAlignment.ToString().ToLowerInvariant()).Append("\">");
+                        s.Append("<p style=\"margin:0 0 6px;text-align:").Append(MirrorAlignment(p.TextAlignment, p.FlowDirection).ToString().ToLowerInvariant()).Append("\">");
                         if (p.Inlines.Count == 0)
                             s.Append("<br>");
                         else

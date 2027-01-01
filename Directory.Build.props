@@ -12,7 +12,7 @@
     <NuGetAuditMode>all</NuGetAuditMode>
     <Deterministic>true</Deterministic>
     <PathMap>$(MSBuildThisFileDirectory)=/_/</PathMap>
-    <Version>1.7.3</Version>
+    <Version>1.7.4</Version>
     <!-- Avoid keeping two generations of JIT output resident in long inbox sessions. -->
     <TieredCompilation>false</TieredCompilation>
     <!-- Precompile individual assemblies. Reuse the SDK's compiled framework

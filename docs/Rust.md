@@ -33,4 +33,4 @@ Windows 10 x64, .NET 10 Release, Rust 1.101.0 GNU x64 Release, one development P
 
 ## Source layout
 
-Use [the build instructions](../README.md) for the complete app. From a checkout with a working toolchain, run **.\scripts\Rust.ps1 -Test** for just the Rust component. Its DLL is generated in artifacts/rust/release. Keep build outputs and private signing material outside the source manifest.
+Use [the build instructions](Guide.md#build-from-the-source-archive-or-git) for the complete app. From a checkout with a working toolchain, run **.\scripts\Rust.ps1 -Test** for just the Rust component. Its DLL is generated in artifacts/rust/release. Keep build outputs and private signing material outside the source manifest.

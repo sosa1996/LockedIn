@@ -91,7 +91,7 @@ The ordinary open still constructs a native document and controls. The larger re
 
 ## Reproduce in a new source checkout
 
-Run the [build instructions](../README.md) first. In PowerShell from the repository root, run the following using the same .NET SDK and package cache. A focus cycle takes about 90 seconds. The extended run takes about 11 minutes. The harness uses fresh temporary data and requires no credentials.
+Run the [build instructions](Guide.md#build-from-the-source-archive-or-git) first. In PowerShell from the repository root, run the following using the same .NET SDK and package cache. A focus cycle takes about 90 seconds. The extended run takes about 11 minutes. The harness uses fresh temporary data and requires no credentials.
 
 ~~~powershell
 . .\scripts\Env.ps1

@@ -74,7 +74,7 @@ internal static partial class Program
             if (request.Host != "accounts.google.com" || target.Host != "127.0.0.1" || target.Scheme != "http")
                 throw new InvalidOperationException();
             safe &= q["client_id"] == registration.Id && q["code_challenge_method"] == "S256" &&
-                q["scope"] == "https://www.googleapis.com/auth/gmail.modify";
+                q["scope"] == "https://www.googleapis.com/auth/gmail.modify " + ProviderOptions.GoogleOwnedEvents;
             attempts++;
             if (phase != "cancel")
                 reply = http.GetAsync(target + "?state=" + q["state"] + (phase == "deny" ? "&error=access_denied" : "&code=local-test"));
@@ -249,7 +249,7 @@ internal static partial class Program
                 {
                     safe &= !Controls<PasswordBox>(form.Body).Any() &&
                         Controls<TextBox>(form.Body).All(t => t.Name == "EmailAddress" && t.Text == "");
-                    safe &= Controls<CheckBox>(form.Body).Single(t => t.Name == "SignInCalendar").IsChecked == false;
+                    safe &= !Controls<CheckBox>(form.Body).Any(t => t.IsVisible);
                     if (stage == "deny" && microsoftClient != null)
                     {
                         safe &= Controls<Button>(form.Body).Any(b => b.Name == "MicrosoftSignIn" && b.IsVisible);

@@ -91,7 +91,7 @@ Started before implementation on 27 December 2026. Updated 30 December 2026 UTC.
 - [x] Confirm the registered Google client reaches account selection for mail and all optional combinations without using a mailbox.
 - [x] Validate a Microsoft Graph-format manifest and reject unsupported audiences, unsafe redirects and application permissions.
 - [x] Check the registered public client, eight delegated scopes and local return addresses for personal and organizational sign-in without using an account.
-- [x] Test calendar opt-in and a missing calendar grant on a clean Microsoft installation using simulated Microsoft responses.
+- [x] Test automatic calendar access for new Microsoft and Google mailboxes, declined calendar consent and an existing global preference to sync mail only.
 - [x] Simulate a Microsoft-only installation, Graph identity matching, SMTP aliases, work sign-in names and unavailable or restricted mailboxes.
 - [ ] Confirm the publisher registration can be used by a personal account and by a Microsoft 365 account in another directory.
 - [ ] Verify the complete live flow in both provider consoles with controlled test mailboxes.

@@ -15,12 +15,9 @@ public sealed partial class MainWindow
         bool hasMicrosoft = DesktopClient.Available(vault, Provider.Microsoft, accounts);
         bool hasGoogle = DesktopClient.Available(vault, Provider.Google, accounts);
         bool microsoftOnly = hasMicrosoft && !hasGoogle;
-        bool showCalendar = hasMicrosoft || hasGoogle;
-        var calendar = Tick(L("Also sync my calendar", "مزامنة تقويمي أيضًا"), false);
-        calendar.Name = "SignInCalendar";
-        calendar.ToolTip = L("View and edit events in your primary calendar. You can also turn this on later in Settings.",
-            "عرض الأحداث وتعديلها في تقويمك الأساسي. يمكنك تفعيل هذا الخيار لاحقًا من الإعدادات.");
-        var info = Note(!showCalendar ? L("Enter your email address to get started.", "أدخل عنوان بريدك الإلكتروني للبدء.") : microsoftOnly
+        bool hasProviders = hasMicrosoft || hasGoogle;
+        var info = Note(!hasProviders ? L("Enter your email address to get started.", "أدخل عنوان بريدك الإلكتروني للبدء.") :
+            prefs.RemoteCalendar ? L("Sign in to sync your mail and calendar.", "سجّل الدخول لمزامنة بريدك وتقويمك.") : microsoftOnly
             ? L("Use your Outlook, Hotmail, Live or Microsoft 365 account.", "استخدم حساب Outlook أو Hotmail أو Live أو Microsoft 365.")
             : L("Sign in with your email provider in your browser.", "سجّل الدخول عبر موقع مزوّد بريدك في المتصفح."));
         info.TextAlignment = TextAlignment.Center;
@@ -32,7 +29,7 @@ public sealed partial class MainWindow
         Line().Pos(divider);
         Txt(L("or", "أو"), 13, "Muted").Space(12, 0, 12, 0).Pos(divider, 1);
         Line().Pos(divider, 2);
-        divider.ShowIf(showCalendar);
+        divider.ShowIf(hasProviders);
         sheet.Buttons.Children.Remove(sheet.Accept);
         sheet.Accept.MinHeight = 38;
         var form = V(divider.Space(0, 8, 0, 4), Field(L("Email address", "عنوان البريد الإلكتروني"), email),
@@ -43,7 +40,7 @@ public sealed partial class MainWindow
         sheet.Add(options, pending);
         sheet.Loaded += (_, _) =>
         {
-            if (showCalendar)
+            if (hasProviders)
                 providers.Children[0].Focus();
             else
                 email.Focus();
@@ -76,18 +73,14 @@ public sealed partial class MainWindow
                     prompt.Text = L("Who provides your email?", "من هو مزوّد بريدك الإلكتروني؟");
                     info.ShowIf(false);
                     prompt.ShowIf(true);
-                    if (showCalendar) providers.Children[0].Focus();
+                    if (hasProviders) providers.Children[0].Focus();
                     else return FinishWith(sheet, AccountDetails(sheet, null, address));
                     return false;
                 }
             }
             if (choice == Provider.Imap)
                 return FinishWith(sheet, AccountDetails(sheet, null, address));
-            var account = new Account
-            {
-                Provider = choice.Value,
-                SyncCalendar = showCalendar && calendar.IsChecked == true
-            };
+            var account = new Account { Provider = choice.Value };
             var client = DesktopClient.Require(vault, account.Provider);
             status.Text = BrowserStatus(account.Provider);
             options.ShowIf(false);
@@ -150,8 +143,15 @@ public sealed partial class MainWindow
             ProviderButton(Provider.Microsoft, L("Sign in with Microsoft", "تسجيل الدخول باستخدام Microsoft"), "Outlook, Hotmail, Live, Microsoft 365");
         if (hasGoogle)
             ProviderButton(Provider.Google, L("Sign in with Google", "تسجيل الدخول باستخدام Google"), "Gmail, Google Workspace");
-        if (showCalendar)
-            providers.Children.Add(calendar.Space(0, 2, 0, 0));
+        if (hasGoogle && DesktopClient.HostedGoogle)
+        {
+            var disclosure = Note(L("LockedIn’s sign-in service handles Google tokens. Mail and events sync directly with Google. ",
+                "تعالج خدمة تسجيل الدخول في LockedIn رموز Google. يُزامَن البريد والتقويم مباشرةً مع Google. "));
+            var privacy = RichMail.Anchor(new Uri("https://" + DesktopClient.GoogleSignInHost + "/privacy"), sheet);
+            privacy.Inlines.Add(L("Privacy policy", "سياسة الخصوصية"));
+            disclosure.Inlines.Add(privacy);
+            providers.Children.Add(disclosure.Space(0, 5, 0, 1));
+        }
         var manual = Btn(L("Other email accounts", "حسابات بريد أخرى"), () => SelectProvider(Provider.Imap), "", false, "AccentText");
         manual.Name = "AdvancedSetup";
         options.Children.Add(manual.Space(0, 10, 0, 4));
@@ -205,8 +205,8 @@ public sealed partial class MainWindow
     {
         return V(new Viewbox { Height = 102, Child = Envelope() }, status.Space(0, 12, 0, 12),
             new ProgressBar { IsIndeterminate = true, Height = 4 },
-            Note(L("Choose your account and allow mail access. LockedIn will bring you back to your inbox.",
-                "اختر حسابك واسمح بالوصول إلى البريد. سيعيدك LockedIn إلى صندوق الوارد.")).Space(0, 16, 0, 24)).ShowIf(false);
+            Note(L("Choose your account and review access in your browser. Your inbox will open here.",
+                "اختر حسابك وراجع الأذونات في المتصفح. سيُفتح صندوق الوارد هنا.")).Space(0, 16, 0, 24)).ShowIf(false);
     }
 
     void CheckOnline()
@@ -221,9 +221,13 @@ public sealed partial class MainWindow
         bool mailboxOnly = a.Provider == Provider.Google && DesktopClient.IsMailboxClient(client.Id);
         if (mailboxOnly)
             vault.RequireLocalGoogleStorage();
+        // Offer calendar access on first connection only. Reconnects honor the
+        // existing account setting, including a previous mail-only consent.
+        bool calendarByDefault = a.OAuth && a.Shared.Length == 0 && prefs.RemoteCalendar && !vault.HasAccount(a.Id);
         a = a with
         {
             ClientId = client.Id,
+            SyncCalendar = calendarByDefault || a.SyncCalendar,
             PersonalOAuth = a.PersonalOAuth || mailboxOnly,
             MicrosoftPersonalOnly = a.Provider == Provider.Microsoft && client.MicrosoftPersonalOnly
         };
@@ -235,7 +239,7 @@ public sealed partial class MainWindow
                 {
                     SaveConnection(sheet, a, result.Secrets, result, rememberClient ? client : null);
                     sheet.Dismiss.IsEnabled = false;
-                }), launch, transport, hint);
+                }), launch, transport, hint, calendarByDefault);
         }
         finally
         {

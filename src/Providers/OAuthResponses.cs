@@ -69,7 +69,7 @@ public static partial class OAuth
         return new ProviderFailure(response.StatusCode, a.Provider + " OAuth", (int)(response.Headers.RetryAfter?.Delta?.TotalSeconds ?? 0));
     }
 
-    static void CheckGrant(Account a, JsonElement body)
+    static void CheckGrant(Account a, JsonElement body, bool calendarByDefault)
     {
         // RFC 6749 §5.1 permits omission when the requested and granted scopes
         // are identical. An explicit empty or partial grant is not equivalent.
@@ -90,6 +90,13 @@ public static partial class OAuth
             if (google && scope == ProviderOptions.GoogleOwnedEvents &&
                 granted.Contains("https://www.googleapis.com/auth/calendar.events"))
                 continue;
+            // Providers can grant mail alone. Only the new, unsaved account
+            // can accept this downgrade. Renewals and explicit settings stay strict.
+            if (calendarByDefault && scope is "Calendars.ReadWrite" or ProviderOptions.GoogleOwnedEvents)
+            {
+                a.SyncCalendar = false;
+                continue;
+            }
             if (scope is "Calendars.ReadWrite" or "MailboxSettings.ReadWrite" or
                 ProviderOptions.GoogleOwnedEvents or ProviderOptions.GoogleVacation)
                 throw new ReconnectRequired(L("An optional permission is missing. Allow it, or turn off calendar sync or automatic replies and sign in again.",

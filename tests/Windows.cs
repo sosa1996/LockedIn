@@ -87,6 +87,21 @@ internal static partial class Program
         {
             string[] names = ["Mira Patel", "Jamal Brooks", "Nadia Ahmed", "Cameron Li", "Sofia Reyes", "Daniel Park", "Mina Lee", "Hugo Brooks", "Noah Turner"];
             string[] titles = ["Design review · Friday", "Q4 budget notes", "Lunch on Wednesday?", "Updated research plan", "Travel itinerary", "Product workshop", "Re: Studio booking", "Project launch timeline", "New contact details"];
+            string[] previews = ["Here’s our agenda for the design review.", "The revised budget is ready for review.",
+                "How about the café next to the gallery?", "I added the interviews from Tuesday.",
+                "Your train leaves at 9 on Thursday.", "Bring a sketch and a question to share.",
+                "The studio is booked for next week.", "Our launch date is confirmed.", "Here’s my new work number."];
+            const string agenda = """
+                <p>Hi Olivia,</p>
+                <p>Here’s our agenda for Friday’s design review. Bring one idea you’d like us to try in the next round.</p>
+                <table width="100%" cellspacing="0" cellpadding="0" style="background-color:#eaf4ff;border-radius:12px">
+                <tr><td style="padding:18px 22px 4px;color:#145fa8;font-size:13px"><strong>DESIGN REVIEW</strong></td></tr>
+                <tr><td style="padding:2px 22px 5px;font-size:21px;color:#153454"><strong>Friday · 10:00 – 10:45 AM</strong></td></tr>
+                <tr><td style="padding:0 22px 18px;color:#365678">Studio 2 · North building</td></tr></table>
+                <p><strong>On the agenda</strong></p>
+                <ul><li>Walk through the new layouts</li><li>Review feedback from the pilot</li><li>Choose two ideas to test next week</li></ul>
+                <p>Thanks,<br>Mira</p>
+                """;
             for (int i = 0; i < 216; i++)
             {
                 var m = new Letter
@@ -101,10 +116,11 @@ internal static partial class Program
                     Flag = i % 5 == 4,
                     Pin = i == 0,
                     Other = i % 10 == 9,
-                    Preview = "I’ve updated the notes and shared the latest details with everyone.",
+                    Preview = previews[i % previews.Length],
                     Category = i % 6 == 3 ? "Blue" : ""
                 };
-                var eml = $"From: {m.Sender} <{m.Address}>\r\nTo: Olivia <olivia@example.invalid>\r\nSubject: {m.Subject}\r\nDate: {m.Date:R}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Hi Olivia,</p><p>I’ve updated the agenda for Friday’s design review. Could you take a look before we meet?</p><p><strong>On the agenda</strong></p><ul><li>Walk through the new layouts</li><li>Review feedback from the pilot</li><li>Confirm owners and next steps</li></ul><p>Thanks,<br>Mira</p>";
+                var body = i % 9 == 0 ? agenda : $"<p>Hi Olivia,</p><p>{m.Preview}</p><p>{m.Sender}</p>";
+                var eml = $"From: {m.Sender} <{m.Address}>\r\nTo: Olivia <olivia@example.invalid>\r\nSubject: {m.Subject}\r\nDate: {m.Date:R}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{body}";
                 w.vault.Store(m, m.Preview, System.Text.Encoding.UTF8.GetBytes(eml));
             }
         });
@@ -132,12 +148,58 @@ internal static partial class Program
         Check(w.rows.Count > 0 && w.rows.All(m => m.Sender == "Mira Patel"), "UI search routes across folders");
         w.Close();
         Pump();
-        using (var db = new Vault(dir))
-            db.Save(new Preferences { Arabic = true, Width = 1200, Height = 745, Theme = Theme.Dark, ReadDelay = -1 });
-        var ar = Invisible(new MainWindow(dir, true));
+        var arabicDir = Path.Combine(Root, "visual-ar");
+        using (var db = new Vault(arabicDir))
+        {
+            db.Save(new Preferences { Arabic = true, Width = 1340, Height = 810, Theme = Theme.Dark, ReadDelay = -1 });
+            var account = new Account { Email = "lina@example.invalid", Display = "لينا سالم", Provider = Provider.Imap };
+            db.SaveAccount(account, new Credentials("test"));
+            (string Name, string Subject, string Text)[] samples =
+            [
+                ("سارة حسن", "لقاء فريق التصميم", "نلتقي يوم الخميس لمراجعة التصاميم الجديدة."),
+                ("خالد ناصر", "خطة الأسبوع المقبل", "أرفقت جدول العمل بعد التعديل."),
+                ("مها علي", "دعوة لحضور المعرض", "يسعدنا حضورك في حفل الافتتاح."),
+                ("يوسف سالم", "حجز قاعة الاجتماعات", "تم تأكيد حجز القاعة في الطابق الثاني."),
+                ("أمل سعد", "نتائج الاستبيان", "هذه أهم النقاط التي ذكرها المشاركون."),
+                ("عمر سامي", "موعد ورشة التصوير", "نبدأ في التاسعة صباح السبت."),
+                ("نورة سعيد", "مقترحات للعدد القادم", "إليك أفكار فريق التحرير لهذا الشهر."),
+                ("زياد محمد", "صور الافتتاح", "اخترت مجموعة من الصور للنشرة.")
+            ];
+            const string invitation = """
+                <div dir="rtl" style="text-align:right">
+                <p>مرحبًا لينا،</p>
+                <p>نلتقي يوم الخميس لمراجعة التصاميم الجديدة واختيار النسخة التي سنعرضها على الفريق.</p>
+                <table width="100%" cellpadding="0" cellspacing="0" style="background-color:#154c50;color:#f4ffff">
+                <tr><td align="right" style="padding:18px 22px 4px;font-size:20px"><strong>الخميس من العاشرة إلى الحادية عشرة صباحًا</strong></td></tr>
+                <tr><td align="right" style="padding:4px 22px 18px">قاعة النخيل · الطابق الثاني</td></tr></table>
+                <p><strong>محاور اللقاء</strong></p><p>١. عرض التصاميم الجديدة</p>
+                <p>٢. مناقشة نتائج تجربة المستخدمين</p><p>٣. اختيار التصميم النهائي</p>
+                <p>إلى اللقاء،<br>سارة</p></div>
+                """;
+            for (int i = 0; i < samples.Length; i++)
+            {
+                var (name, subject, text) = samples[i];
+                var letter = new Letter
+                {
+                    Account = account.Id, Sender = name, Address = $"studio{i + 1}@example.invalid", Subject = subject,
+                    Date = DateTimeOffset.Now.AddMinutes(-5 - 50 * i), Preview = text, Pin = i == 0,
+                    Read = i % 3 != 1, HasFiles = i == 1, Flag = i == 4
+                };
+                string html = i == 0 ? invitation : $"<p dir='rtl'>{text}</p>";
+                var raw = $"From: {letter.Address}\r\nTo: {account.Email}\r\nSubject: {subject}\r\nContent-Type: text/html; charset=utf-8\r\n\r\n{html}";
+                db.Store(letter, text, System.Text.Encoding.UTF8.GetBytes(raw));
+            }
+        }
+        var ar = Invisible(new MainWindow(arabicDir, true));
         Await(ar.CurrentQuery);
         ar.messages.SelectedIndex = 0;
         Await(ar.CurrentReading);
+        Check(ar.rows.Count == 8 && ar.rows[0].Subject == "لقاء فريق التصميم", "Arabic inbox opens a right-to-left message");
+        var rtl = Controls<RichTextBox>(ar).Single(x => x.IsReadOnly).Document;
+        var paragraphs = Elements<System.Windows.Documents.Paragraph>(rtl).ToArray();
+        Check(rtl.FlowDirection == FlowDirection.RightToLeft && paragraphs.Length >= 8 &&
+            paragraphs.All(p => p.TextAlignment == TextAlignment.Left) &&
+            RichMail.Html(rtl).Contains("text-align:right"), "Arabic paragraphs and table cells align to the right and preserve CSS alignment on export");
         Capture((FrameworkElement)ar.Content, "arabic");
         ar.SelectLoaded();
         Pump();

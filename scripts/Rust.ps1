@@ -41,7 +41,7 @@ try {
     }
     if ($Test) {
         $packages = (cargo metadata --locked --offline --format-version 1 | ConvertFrom-Json).packages
-        $expected = @('lockedin_core@1.7.3') + @($known | ForEach-Object { $_.name + '@' + $_.version })
+        $expected = @('lockedin_core@1.7.4') + @($known | ForEach-Object { $_.name + '@' + $_.version })
         $actual = @($packages | ForEach-Object { $_.name + '@' + $_.version })
         if ($LASTEXITCODE -or (Compare-Object $expected $actual) -or
             ($packages.targets.kind | Where-Object { $_ -in 'custom-build','proc-macro' })) {

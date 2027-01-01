@@ -29,6 +29,15 @@ internal sealed record DesktopClient(string Id, string Secret = "", bool Microso
         .GetCustomAttributes<AssemblyMetadataAttribute>().Any(a => a.Key == "MicrosoftDistribution" && a.Value == "true");
     internal static readonly bool GoogleMailboxOnly = typeof(DesktopClient).Assembly
         .GetCustomAttributes<AssemblyMetadataAttribute>().Any(a => a.Key == "GoogleMailboxOnly" && a.Value == "true");
+    internal static readonly string? GoogleSignInHost = typeof(DesktopClient).Assembly
+        .GetCustomAttributes<AssemblyMetadataAttribute>().SingleOrDefault(a => a.Key == "GoogleSignInHost")?.Value;
+    internal static bool HostedGoogle => GoogleSignInHost != null && ValidHost(GoogleSignInHost) &&
+        !GoogleMailboxOnly && !MicrosoftDistribution && Bundled(Provider.Google) != null;
+    internal static bool ValidHost(string host) => host.Length <= 253 &&
+        Regex.IsMatch(host, @"\A(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}\z",
+            RegexOptions.CultureInvariant | RegexOptions.NonBacktracking);
+    internal static bool UsesService(Account a) => a.Provider == Provider.Google && !a.PersonalOAuth &&
+        HostedGoogle && a.ClientId == Bundled(Provider.Google)!.Id;
 
     internal static bool IsMailboxClient(string id) =>
         GoogleMailboxOnly && Bundled(Provider.Google)?.Id == id;
@@ -120,6 +129,11 @@ internal sealed record DesktopClient(string Id, string Secret = "", bool Microso
         bool google = provider == Provider.Google;
         if (google && reconnect != null && (reconnect.PersonalOAuth || IsMailboxClient(reconnect.ClientId)))
             return new(reconnect.ClientId, db.Secrets(reconnect.Id).ClientSecret);
+        // A new Gmail account always uses the public registration. Keep existing
+        // local registrations and their credentials isolated on reconnect.
+        if (google && HostedGoogle)
+            return reconnect == null || UsesService(reconnect) ? Bundled(Provider.Google) :
+                new(reconnect.ClientId, db.Secrets(reconnect.Id).ClientSecret);
         var saved = Local(db, provider);
         if (saved != null && (!google || !IsMailboxClient(saved.Id)))
             return saved;

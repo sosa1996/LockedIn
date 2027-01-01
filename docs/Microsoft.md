@@ -22,12 +22,12 @@ For broad organizational use, plan [publisher verification](https://learn.micros
 | Mail.ReadWrite | Read mail, save drafts, organize and sync changes |
 | Mail.Send | Send messages the user composes |
 | offline_access | Renew the session without a new browser prompt every hour |
-| Calendars.ReadWrite | Optional primary calendar sync and event changes |
+| Calendars.ReadWrite | Primary calendar sync and event changes by default |
 | MailboxSettings.ReadWrite | Optional management of automatic replies |
 | Mail.ReadWrite.Shared | Read and organize a shared mailbox the user can already access |
 | Mail.Send.Shared | Send through a shared mailbox with existing delegation |
 
-The normal sign-in requests the first four entries. Checking **Also sync my calendar** adds only Calendars.ReadWrite. Automatic replies require a separate opt-in under **Settings → Accounts → Settings and reconnect**. A shared mailbox uses the two shared scopes in place of the two standard mail scopes. Declare both shared scopes together. LockedIn does not request access to shared calendars or other users' directories. An organization can require additional approval. See [Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference) and [desktop redirects](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions).
+New personal and organizational mailboxes request the first four permissions and Calendars.ReadWrite by default. Keeping only the mail grant leaves calendar sync off. Automatic replies require a separate opt-in under **Settings → Accounts → Settings and reconnect**. A shared mailbox uses the two shared scopes in place of the two standard mail scopes. Declare both shared scopes together. LockedIn does not request access to shared calendars or other users' directories. An organization can require additional approval. See [Graph permissions](https://learn.microsoft.com/en-us/graph/permissions-reference) and [desktop redirects](https://learn.microsoft.com/en-us/entra/identity-platform/reply-url#localhost-exceptions).
 
 The [Graph creation template](../scripts/Microsoft.application.json) describes the same application for publishers using Microsoft's [create application API](https://learn.microsoft.com/en-us/graph/api/application-post-applications). It contains no issued ID. Never create a second registration just to rebuild the app.
 

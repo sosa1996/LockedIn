@@ -33,6 +33,7 @@
     <AssemblyMetadata Include="MicrosoftDesktopId" Value="$(LockedInMicrosoftDesktopId)" Condition="'$(LockedInMicrosoftDesktopId)' != ''" />
     <AssemblyMetadata Include="MicrosoftDistribution" Value="true" Condition="'$(LockedInMicrosoftDesktopId)' != '' and '$(LockedInMicrosoftDistribution)' == 'true'" />
     <AssemblyMetadata Include="GoogleDesktopId" Value="$(LockedInGoogleDesktopId)" Condition="'$(LockedInGoogleDesktopId)' != ''" />
+    <AssemblyMetadata Include="GoogleSignInHost" Value="$(LockedInGoogleSignInHost)" Condition="'$(LockedInGoogleSignInHost)' != ''" />
     <AssemblyMetadata Include="GoogleMailboxOnly" Value="true" Condition="'$(LockedInGoogleDesktopId)' != '' and '$(LockedInGoogleMailboxOnly)' == 'true'" />
   </ItemGroup>
   <Target Name="BuildRustCore" BeforeTargets="PrepareForBuild"
