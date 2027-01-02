@@ -24,7 +24,7 @@ internal static partial class Program
     {
         using var rsa = RSA.Create(2048);
         string digest = Convert.ToHexString(SHA256.HashData("fixture"u8));
-        var signature = rsa.SignData(Encoding.UTF8.GetBytes("LockedIn/win-x64\n1.2.3\n" + digest + "\n"), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
+        var signature = rsa.SignData(Encoding.UTF8.GetBytes("LockedIn/releases/win-x64\n1.2.3\n" + digest + "\n"), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         var info = new ReleaseInfo("1.2.3", digest, Convert.ToBase64String(signature));
         Check(DesktopIntegration.Verify(info, rsa) && !DesktopIntegration.Verify(info with
         {
@@ -37,7 +37,7 @@ internal static partial class Program
         var untrusted = Path.Combine(Root, "untrusted");
         Directory.CreateDirectory(untrusted);
         File.WriteAllText(Path.Combine(untrusted, DesktopIntegration.ReleaseFile), System.Text.Json.JsonSerializer.Serialize(info));
-        Check(Throws<UserProblem>(() => DesktopIntegration.Inspect(untrusted)) && !main.prefs.CheckUpdates, "untrusted signer rejected, automatic update default off");
+        Check(Throws<UserProblem>(() => DesktopIntegration.Inspect(untrusted)), "untrusted update signer rejected");
         var dlg = Invisible(new MainWindow.SettingsDialog(main, main, "accounts"));
         foreach (var title in dlg.Pages)
         {
@@ -49,6 +49,41 @@ internal static partial class Program
                 Capture((FrameworkElement)dlg.Content, "settings-" + title);
             Check(Controls<TextBlock>(dlg).Count() > 10 && Controls<Button>(dlg).Any(b => AutomationProperties.GetName(b) == "Save"), "settings view " + title);
         }
+        dlg.ShowSection("startup");
+        Pump();
+        Check(main.prefs.Offline && !Named<Button>(dlg, "Check for updates").IsEnabled,
+            "online update action stays disabled in an offline profile");
+        main.prefs.Offline = dlg.edit.Offline = false;
+        dlg.ShowSection("startup");
+        Pump();
+        var updater = Named<CheckBox>(dlg, "Update LockedIn automatically");
+        Check(updater.IsChecked == DesktopIntegration.PublicBuild && dlg.edit.UpdateFolder == "" &&
+            Named<Button>(dlg, "Check for updates").IsEnabled, "signed release defaults to automatic GitHub checks without choosing a folder");
+        Toggle(updater);
+        Capture((FrameworkElement)dlg.Content, "settings-updates-off");
+        Check(dlg.edit.CheckUpdates != main.prefs.CheckUpdates, "automatic updates are editable before saving");
+        Toggle(updater);
+        Capture((FrameworkElement)dlg.Content, "settings-updates");
+        var source = Controls<Expander>(dlg).First(x => x.Header as string == "Update source");
+        source.IsExpanded = true;
+        Pump();
+        Toggle(Named<CheckBox>(dlg, "Use a local update folder"));
+        Check(!Named<Button>(dlg, "Check for updates").IsEnabled,
+            "an empty local folder cannot fall back to a network check");
+        dlg.ShowSection("privacy");
+        dlg.ShowSection("startup");
+        Pump();
+        var folderSwitch = Named<CheckBox>(dlg, "Use a local update folder");
+        Check(folderSwitch.IsChecked == true && !Named<Button>(dlg, "Check for updates").IsEnabled,
+            "an unfinished local folder choice survives navigation");
+        var folderPath = Named<TextBox>(dlg, "Release folder");
+        folderPath.Text = Root;
+        Pump();
+        Check(dlg.edit.UpdateFolder == Root && Named<Button>(dlg, "Check for updates").IsEnabled,
+            "a local release folder is available for manual checks");
+        Toggle(folderSwitch);
+        Check(dlg.edit.UpdateFolder == "" && Named<Button>(dlg, "Check for updates").IsEnabled,
+            "switching the source back to GitHub clears the folder");
         dlg.ShowSection("privacy");
         Pump();
         var automatic = Named<CheckBox>(dlg, "Show pictures and backgrounds in verified mail");
@@ -90,6 +125,10 @@ internal static partial class Program
         var rtl = Invisible(new MainWindow.SettingsDialog(main, main, "appearance"));
         Pump();
         Capture((FrameworkElement)rtl.Content, "settings-rtl");
+        rtl.ShowSection("startup");
+        Pump();
+        Check(Named<Button>(rtl, "التحقق من التحديثات").IsEnabled, "the Arabic update panel is accessible");
+        Capture((FrameworkElement)rtl.Content, "settings-updates-rtl");
         rtl.ShowSection("privacy");
         Pump();
         Check(Named<CheckBox>(rtl, "قصر عرض الصور تلقائيًا على قائمة المرسلين الآمنين").IsChecked == true,

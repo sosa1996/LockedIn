@@ -83,6 +83,22 @@ public partial class App : Application
             return;
         base.OnStartup(e);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
+        if (e.Args is ["--verify-signed-build"])
+        {
+            // Verify the actual single-file app against the adjacent release
+            // record, without opening the user's profile or contacting GitHub.
+            int result = 16;
+            try
+            {
+                var settings = new Preferences();
+                if (DesktopIntegration.PublicBuild && settings.CheckUpdates && settings.UpdateFolder == "" &&
+                    DesktopIntegration.ReadLocalManifest(AppContext.BaseDirectory).Version == DesktopIntegration.Current.ToString(3))
+                    result = 0;
+            }
+            catch (Exception ex) when (ex is not OutOfMemoryException) { }
+            Shutdown(result);
+            return;
+        }
         if (e.Args is ["--verify-microsoft-distribution"])
         {
             Shutdown(DesktopClient.MicrosoftDistribution && DesktopClient.Bundled(Provider.Microsoft) is { Secret.Length: 0, MicrosoftPersonalOnly: false } &&

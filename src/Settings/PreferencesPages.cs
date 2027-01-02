@@ -76,6 +76,7 @@ public sealed partial class MainWindow
                         if (Dialogs.Confirm(this, SettingsText, L("Review the restored preferences before saving. Automatic updates will stay off.", "راجع التفضيلات المستعادة قبل الحفظ. ستظل التحديثات التلقائية متوقفة.")))
                         {
                             edit = restored;
+                            useUpdateFolder = false;
                             ShowSection(selected);
                         }
                     });

@@ -29,6 +29,7 @@
     <EmbeddedResource Include="..\docs\Notices\**\*" LogicalName="Notices.%(Filename)%(Extension)" WithCulture="false" />
     <EmbeddedResource Include="..\docs\Account-setup*.txt" LogicalName="Help.%(Filename)%(Extension)" WithCulture="false" />
     <InternalsVisibleTo Include="LockedIn.Tests" />
+    <AssemblyMetadata Include="GitHubUpdates" Value="true" Condition="'$(LockedInGitHubUpdates)' == 'true'" />
     <!-- Native desktop OAuth uses public identifiers. Never embed registration files or secrets. -->
     <AssemblyMetadata Include="MicrosoftDesktopId" Value="$(LockedInMicrosoftDesktopId)" Condition="'$(LockedInMicrosoftDesktopId)' != ''" />
     <AssemblyMetadata Include="MicrosoftDistribution" Value="true" Condition="'$(LockedInMicrosoftDesktopId)' != '' and '$(LockedInMicrosoftDistribution)' == 'true'" />

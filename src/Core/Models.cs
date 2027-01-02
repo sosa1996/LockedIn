@@ -396,10 +396,8 @@ public class Preferences
     public bool Notifications { get; set; } = true;
     public bool Sounds { get; set; } = true;
     public bool Shortcuts { get; set; } = true;
-    public bool CheckUpdates
-    {
-        get; set;
-    }
+    public bool CheckUpdates { get; set; } = DesktopIntegration.PublicBuild;
+    public bool UpdatePolicySet { get; set; }
     public string UpdateFolder { get; set; } = "";
     public bool RemoteCalendar { get; set; } = true;
     public bool SundayFirst

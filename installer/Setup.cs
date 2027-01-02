@@ -28,13 +28,21 @@ namespace LockedInSetup
             {
                 if (!Environment.Is64BitOperatingSystem || Environment.OSVersion.Version.Major < 10)
                     Fail(L("Windows 10 or later (x64) is required.", "يلزم Windows 10 أو إصدار أحدث (x64)."));
-                if (args.Length == 2 && args[0] == "--update")
+                if ((args.Length == 2 && args[0] == "--update") || (args.Length == 3 && args[0] == "--update-portable"))
                 {
                     if (!WaitForExit(args[1]))
                         Fail(L("LockedIn is still running.", "لا يزال LockedIn قيد التشغيل."));
                     return Locked(delegate
                     {
-                        Install(false);
+                        if (args[0] == "--update-portable")
+                        {
+                            EnsureClosed(delegate { ReplacePortable(args[2], new Version(VersionText)); });
+                        }
+                        else
+                        {
+                            VerifyFiles(Location, false);
+                            Install(false);
+                        }
                         return 0;
                     });
                 }
@@ -53,13 +61,12 @@ namespace LockedInSetup
         }
         static void Install(bool desktop)
         {
-            EnsureClosed();
-            InstallFiles(Location, delegate
+            EnsureClosed(delegate
             {
-                Register(desktop);
+                InstallFiles(Location, delegate { Register(desktop); });
             });
         }
-        static void Extract(string stage)
+        static void Extract(string stage, bool portable = false)
         {
             foreach (string name in Files)
             {
@@ -87,9 +94,54 @@ namespace LockedInSetup
                     output.Flush(true);
                 }
             }
-            VerifyFiles(stage, false);
-            if (File.ReadAllLines(Path.Combine(stage, Marker))[1] != VersionText)
+            VerifyFiles(stage, false, portable);
+            string[] manifest = File.ReadAllLines(Path.Combine(stage, Marker));
+            if (manifest[0] != MarkerId || manifest[1] != VersionText)
                 throw new InvalidDataException();
+        }
+        // No registration or shortcuts for portable copies. Only replace a
+        // genuine, older LockedIn executable, never a directory or its siblings.
+        static void VerifyPortable(string exe, Version incoming)
+        {
+            if (!Same(exe, Path.GetFullPath(exe)) || !Same(Path.GetFileName(exe), App) ||
+                !File.Exists(exe) || Same(exe, Path.Combine(Location, App))) throw new InvalidDataException();
+            string directory = Path.GetDirectoryName(exe);
+            VerifyPath(directory, true);
+            if (File.Exists(Path.Combine(directory, Marker))) throw new InvalidDataException();
+            Regular(exe);
+            FileVersionInfo file = FileVersionInfo.GetVersionInfo(exe);
+            if (file.ProductName != "LockedIn" || file.OriginalFilename != "LockedIn.dll" ||
+                new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart) >= incoming)
+                Fail(L("This portable copy cannot be updated.", "لا يمكن تحديث هذه النسخة المحمولة."));
+        }
+        static void ReplacePortable(string exe, Version incoming)
+        {
+            VerifyPortable(exe, incoming);
+            string directory = Path.GetDirectoryName(exe);
+            string stage = Path.Combine(directory, ".LockedIn.Stage." + Guid.NewGuid().ToString("N"));
+            string backup = Path.Combine(stage, "previous.exe");
+            string original = Digest(exe);
+            try
+            {
+                Directory.CreateDirectory(stage);
+                Extract(stage, true);
+                string replacement = Path.Combine(stage, App);
+                string expected = Digest(replacement);
+                VerifyPortable(exe, incoming);
+                if (Digest(exe) != original) throw new InvalidDataException();
+                File.Replace(replacement, exe, backup);
+                try
+                {
+                    if (Digest(exe) != expected) throw new InvalidDataException();
+                }
+                catch
+                {
+                    File.Replace(backup, exe, null);
+                    throw;
+                }
+                File.Delete(backup);
+            }
+            finally { CleanupStage(stage); }
         }
         static void CleanupStage(string stage)
         {
@@ -162,6 +214,7 @@ namespace LockedInSetup
             // successful installs and rollback use a new, empty temporary directory.
             string root = Path.Combine(Path.GetTempPath(), "LockedIn.SetupCheck." + Guid.NewGuid().ToString("N"));
             string target = Path.Combine(root, "program");
+            string portable = Path.Combine(root, App);
             string link = Path.Combine(root, "check.lnk"), exe = Path.Combine(target, App);
             string extra = Path.Combine(target, "unrelated.txt");
             int progress = 20;
@@ -208,6 +261,34 @@ namespace LockedInSetup
                 VerifyFiles(target, false);
                 string marker = Path.Combine(target, Marker);
                 string original = File.ReadAllText(marker);
+                progress = 27;
+                string[] testMarker = File.ReadAllLines(marker);
+                testMarker[0] = LegacyMarker;
+                testMarker[1] = "1.7.4";
+                File.WriteAllLines(marker, testMarker);
+                InstallFiles(target, delegate { });
+                VerifyFiles(target, false);
+                if (File.ReadAllText(marker) != original || File.ReadAllText(extra) != "preserve me")
+                    return progress;
+                testMarker[1] = "65535.0.0";
+                File.WriteAllLines(marker, testMarker);
+                try { VerifyFiles(target, false); return progress; }
+                catch (InvalidDataException) { }
+                testMarker[0] = MarkerId;
+                File.WriteAllLines(marker, testMarker);
+                try { InstallFiles(target, delegate { }); return progress; }
+                catch (InvalidDataException) { }
+                if (File.ReadAllLines(marker)[1] != testMarker[1] || Digest(exe) != previous)
+                    return progress;
+                File.WriteAllText(marker, original);
+                progress = 29;
+                File.Copy(exe, portable);
+                try { VerifyPortable(portable, new Version(VersionText)); return progress; }
+                catch (InvalidDataException) { }
+                try { VerifyPortable(exe, new Version(65535, 0, 0)); return progress; }
+                catch (InvalidDataException) { }
+                ReplacePortable(portable, new Version(65535, 0, 0));
+                if (Digest(portable) != previous || File.Exists(Path.Combine(root, Marker)) || !File.Exists(extra)) return progress;
                 File.WriteAllText(marker, "modified");
                 progress = 25;
                 bool refused = false;
@@ -233,6 +314,7 @@ namespace LockedInSetup
                 try
                 {
                     File.Delete(link);
+                    File.Delete(portable);
                     File.Delete(extra);
                     CleanupStage(target);
                     if (Directory.Exists(root))

@@ -15,6 +15,7 @@ namespace LockedInSetup
     internal static partial class Product
     {
         internal const string App = "LockedIn.exe", Remove = "Uninstall.exe", Marker = "LockedIn.install";
+        internal const string MarkerId = "LockedIn per-user x64 v2", LegacyMarker = "LockedIn per-user x64";
         internal static readonly string[] Files = { App, Remove, Marker };
         internal static readonly string Location = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", "LockedIn");
         internal static readonly string VersionText = Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
@@ -60,11 +61,14 @@ namespace LockedInSetup
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 Fail(L("A symbolic link or junction is in the installation path.", "يحتوي مسار التثبيت على رابط رمزي أو نقطة اتصال."));
         }
-        internal static void VerifyPath(string path)
+        internal static void VerifyPath(string path, bool portable = false)
         {
             var directory = new DirectoryInfo(path);
-            if (directory.FullName.StartsWith(@"\\") || new DriveInfo(directory.Root.FullName).DriveType != DriveType.Fixed)
-                Fail(L("A fixed local drive is required.", "يلزم قرص محلي ثابت."));
+            if (directory.FullName.StartsWith(@"\\"))
+                Fail(L("Use a local drive.", "استخدم قرصًا محليًا."));
+            var drive = new DriveInfo(directory.Root.FullName).DriveType;
+            if (drive != DriveType.Fixed && (!portable || drive != DriveType.Removable))
+                Fail(L("Use a local drive.", "استخدم قرصًا محليًا."));
             while (directory != null)
             {
                 if (directory.Exists)
@@ -73,9 +77,9 @@ namespace LockedInSetup
             }
         }
         // Ownership is intentionally narrow. Extra files are never enumerated for removal.
-        internal static void VerifyFiles(string directory, bool allowEmpty)
+        internal static void VerifyFiles(string directory, bool allowEmpty, bool portable = false)
         {
-            VerifyPath(directory);
+            VerifyPath(directory, portable);
             if (!Directory.Exists(directory) || !Directory.EnumerateFileSystemEntries(directory).Any())
             {
                 if (allowEmpty)
@@ -95,11 +99,15 @@ namespace LockedInSetup
             if (new FileInfo(marker).Length > 500)
                 Fail(fail);
             string[] lines = File.ReadAllLines(marker);
-            if (lines.Length != 4 || lines[0] != "LockedIn per-user x64" || lines[2] != Digest(Path.Combine(directory, App)) ||
+            if (lines.Length != 4 || (lines[0] != MarkerId && lines[0] != LegacyMarker) || lines[2] != Digest(Path.Combine(directory, App)) ||
                 lines[3] != Digest(Path.Combine(directory, Remove)))
                 Fail(fail);
             Version installed;
-            if (!Version.TryParse(lines[1], out installed) || installed > new Version(VersionText))
+            // Only an intact installation from the old numbering series may
+            // cross the version reset. All new installers write a v2 marker.
+            if (!Version.TryParse(lines[1], out installed) || installed.Build < 0 || installed.Revision != -1 ||
+                (installed > new Version(VersionText) &&
+                 !(lines[0] == LegacyMarker && installed <= new Version(1, 7, 4))))
                 Fail(L("A newer or incompatible version is already installed.", "يوجد إصدار أحدث أو غير متوافق مثبت بالفعل."));
         }
         internal static bool WaitForExit(string value)
@@ -114,7 +122,9 @@ namespace LockedInSetup
             }
             catch (ArgumentException) { return true; }
         }
-        internal static void EnsureClosed()
+        // Hold the same lock as the desktop app through the entire file swap.
+        // A second launch must not open the profile while setup replaces files.
+        internal static void EnsureClosed(Action work = null)
         {
             var sid = System.Security.Principal.WindowsIdentity.GetCurrent().User.Value;
             using (var app = new System.Threading.Mutex(false, @"Local\LockedIn.Desktop." + sid))
@@ -125,7 +135,8 @@ namespace LockedInSetup
                         Fail(L("Exit LockedIn first, including its notification area icon.", "أغلق LockedIn أولًا بما في ذلك أيقونة منطقة الإعلام."));
                 }
                 catch (System.Threading.AbandonedMutexException) { }
-                app.ReleaseMutex();
+                try { if (work != null) work(); }
+                finally { app.ReleaseMutex(); }
             }
         }
         internal static void RemoveOwnedFiles(string directory)

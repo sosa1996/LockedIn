@@ -1,6 +1,17 @@
 # Verification record
 
-## Windows build 1.7.4
+## Windows 1.0.1
+
+The Windows and Rust versions now match the public release number.
+The update tests cover signed downloads, offline mode, cancellation, altered files, version comparisons and the English and Arabic settings pages.
+The packaged application verifies its own update settings and publisher key without opening a mailbox.
+
+An isolated rehearsal used the previous public installer, the refreshed 1.0.1 build and a test 1.0.2 with a disposable signing key.
+The installer migrated the old numbering scheme, preserved an unrelated file and refused a downgrade.
+The portable updater waited for the running process to exit, replaced the executable and passed its self-test.
+The 1.0.1 test client verified and staged the next release from a simulated GitHub feed without connecting to GitHub.
+
+## Previous internal Windows build 1.7.4
 
 The Google service tests use synthetic requests, signed device proofs, simulated provider responses and test credentials.
 The live [service check](../scripts/TestGoogleService.mjs) verified the client fingerprint and cache policy.

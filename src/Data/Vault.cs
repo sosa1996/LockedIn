@@ -236,11 +236,16 @@ public sealed partial class Vault : IDisposable
     {
         var prefs = Get<Preferences>("profile", "ui") ?? new();
         if (!prefs.ReadDelayConfigured && prefs.ReadDelay == 2) prefs.ReadDelay = 0;
+        // Earlier versions had only a local folder switch. Preserve configured
+        // folders and every explicit choice made since online checks shipped.
+        if (!prefs.UpdatePolicySet && string.IsNullOrEmpty(prefs.UpdateFolder))
+            prefs.CheckUpdates = DesktopIntegration.PublicBuild;
         return prefs;
     }
     public void Save(Preferences p)
     {
         p.ReadDelayConfigured = true;
+        p.UpdatePolicySet = true;
         Put("profile", "ui", p);
     }
     public List<Account> Accounts() => All<Account>("account").OrderBy(a => a.Address, StringComparer.OrdinalIgnoreCase).ToList();

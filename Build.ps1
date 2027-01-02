@@ -59,7 +59,9 @@ try {
     if ($GooglePreview -and -not $mailboxOnly) {
         throw 'The Google preview needs both public IDs and the per-mailbox registration marker.'
     }
-    $providerArgs = @("-p:LockedInMicrosoftDesktopId=$($clients.Microsoft)", "-p:LockedInGoogleDesktopId=$($clients.Google)",
+    $publicUpdate = $RequireBrowserSignIn -and $SignUpdate
+    $providerArgs = @("-p:LockedInGitHubUpdates=$publicUpdate",
+        "-p:LockedInMicrosoftDesktopId=$($clients.Microsoft)", "-p:LockedInGoogleDesktopId=$($clients.Google)",
         "-p:LockedInGoogleMailboxOnly=$mailboxOnly", "-p:LockedInMicrosoftDistribution=$microsoftOnly",
         "-p:LockedInGoogleSignInHost=$googleHost")
     & .\scripts\Rust.ps1 -Test:(-not $CompileOnly)
@@ -122,6 +124,11 @@ try {
     Test-LockedInExecutable (Join-Path $release 'LockedInSetup.exe') '--verify'
     & .\scripts\Package.ps1 -Release $release -SignUpdate:$SignUpdate
     & .\scripts\VerifyRelease.ps1 -Release $release -RequireSigned:$SignUpdate
+    if ($publicUpdate) {
+        Test-LockedInExecutable $app '--verify-signed-build'
+        & $testHost --verify-update $release
+        if ($LASTEXITCODE -ne 0) { throw "The packaged GitHub update did not pass the desktop check." }
+    }
     Write-Host "Release files are in $release"
 } finally {
     Pop-Location

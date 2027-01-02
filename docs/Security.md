@@ -1,6 +1,8 @@
 # LockedIn security and privacy review
 
-Reviewed for Windows x64 build 1.7.4 on 31 December 2026 UTC. Scope covered the application source, installer, build dependencies and controlled tests. This is an engineering review. It does not establish absence of vulnerabilities, replace an independent assessment or certify production use.
+The initial review covered internal Windows x64 build 1.7.4 on 31 December 2026 UTC.
+The update review for public version 1.0.1 on 2 January 2027 covered release discovery, signature verification, staging, installation and the version transition.
+These engineering checks do not establish absence of vulnerabilities, replace an independent assessment or certify production use.
 
 ## Network boundaries
 
@@ -11,7 +13,7 @@ Reviewed for Windows x64 build 1.7.4 on 31 December 2026 UTC. Scope covered the 
 | Google | System browser at accounts.google.com. The hosted build exchanges and renews tokens through its fixed sign-in service at lockedin-mail-desktop.vercel.app. Personal registrations exchange directly with oauth2.googleapis.com. Data requests restricted to the Gmail API and its send upload on gmail.googleapis.com and primary calendar API on www.googleapis.com. |
 | Other accounts | Configured IMAP, SMTP or POP3 hosts. MailKit uses TLS 1.2 or 1.3 with certificate and revocation checks. STARTTLS is mandatory when selected. Do not enter credentials for a server you cannot identify. |
 | Explicit link opening | Eligible HTTPS destinations are shown for confirmation and open outside LockedIn. A link can still lead to a malicious, personalized or tracking site. An external site receives the normal browser request. |
-| Updates | Opt-in checks of a selected local fixed-drive directory. No update server calls. NuGet restore and advisory checks occur at build time. |
+| Updates | Official builds check the public sosa1996/LockedIn release on GitHub daily when online. The separate client sends no account identifiers, cookies or mail credentials. Users can disable checks or select a fixed local folder. |
 
 The OAuth implementation follows [native app redirects and PKCE](https://www.rfc-editor.org/rfc/rfc8252). This avoids depending on the [MSAL telemetry configuration](https://learn.microsoft.com/en-us/entra/msal/dotnet/resources/telemetry-overview). A random port is bound exclusively to IPv4 loopback for sign-in. Microsoft’s localhost redirect also listens on IPv6 loopback when available. Each attempt uses new state and a new S256 challenge. The callback validates the path, authority and state, accepts exactly one code or error and closes competing connections. New accounts use the provider's mailbox profile. Microsoft also checks inbox access. Reconnecting requires a matching identity. The loopback browser response shows success only after saving, includes no mailbox information or tokens, and disables caching. A nonce-restricted script clears the query from the current history entry, then asks the browser to close a single-entry tab after success. Some browsers block scripts or leave the tab open. A typed login hint is sent to the chosen provider. The provider profile must match the address, Microsoft user principal name, or a Microsoft-reported SMTP alias. Alias validation does not grant send-as permissions. The app saves Microsoft's Graph user ID in the encrypted profile after Inbox verification and requires the same ID on reconnect. The publisher build contains public desktop client IDs and the sign-in hostname. See [publisher setup](Publisher.md). Separate provider setup uses Windows DPAPI inside the encrypted vault. The Google importer ignores endpoint instructions and accepts only installed-client data. Personal mode registrations stay with one mailbox and never become defaults for new sign-ins. Keep downloaded JSON files private. Removing an account does not remove separately saved app settings. HTTPS responses are size limited and do not automatically follow redirects or store cookies. Optional permissions are described in [Design.md](Design.md).
 
@@ -111,6 +113,27 @@ The [component list and licenses](Notices/Components.txt), [package hashes and s
 | Microsoft.Data.Sqlite.Core, SQLitePCLRaw.core, SQLite3MC bundle, provider and lib | Encrypted persistence, native interop and indexing. Reopen, marker, transaction, search and integrity checks passed. |
 | .NET Core and Windows Desktop runtime packs | Self-contained application runtime. Windows supplies the installer framework, shell, controls, browser, printing and crypto APIs. |
 
-The release manifest signature is distinct from executable signing. These Windows binaries have no Authenticode publisher certificate. The private publishing key stays outside the source and ZIPs. Protect the originating account and obtain the initial application from a trusted source. A digest distributed alongside an attacker-modified executable would provide no authenticity. Setup uses per-user paths and HKCU, checks ownership markers, and preserves unrelated files. No change to Outlook, hosts, system DLLs, Windows Update or other apps' update settings is part of the installer.
+The release manifest signature is distinct from executable signing.
+These Windows binaries have no Authenticode publisher certificate.
+The private publishing key stays outside the source and ZIPs.
+Protect the originating account and obtain the initial application from a trusted source.
+
+### Signed Windows updates
+
+LockedIn requests only the public latest release from api.github.com for sosa1996/LockedIn.
+GitHub receives ordinary network information such as IP address and request time.
+The app ignores draft, prerelease, same and older versions.
+For newer versions it reads a bounded prefix of the portable ZIP from github.com and accepts only HTTPS redirects to GitHub asset hosts.
+The first entry is a small uncompressed manifest signed over the release version and the installer SHA-256 digest using RSA-PSS.
+Its signature must match the embedded publisher key and its version must match the tag.
+The new signature format prevents replay of signed preview builds from before the version reset.
+
+The installer streams to a temporary file in **%LOCALAPPDATA%\LockedIn\Packages** with a 512 MiB limit.
+The app checks its hash before staging and verifies the file again while holding it open for launch after a normal exit.
+Setup checks the existing files and ownership marker before replacing a per-user installation.
+The first upgrade accepts the original marker series through 1.7.4 and writes a new marker for the public version series.
+Portable updates replace only the existing app in a writable local folder, without setting up shortcuts or editing the registry.
+The updater does not change mail data or Windows Update settings.
+
 
 **Open validation work** includes live provider policies and revocation, external security review, stress and fuzz testing for hostile formats, Windows 11 and physical multi-monitor validation, and interactive install/update/uninstall on a disposable user profile. See [Checklist.md](Checklist.md).

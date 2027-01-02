@@ -18,7 +18,8 @@ $attrs = Join-Path $intermediate 'Metadata.cs'
 $assemblyInfo = @"
 using System.Reflection;
 [assembly: AssemblyVersion("$version.0")]
-[assembly: AssemblyFileVersion("$version.0")]
+[assembly: AssemblyFileVersion("$version")]
+[assembly: AssemblyInformationalVersion("$version")]
 [assembly: AssemblyProduct("LockedIn")]
 [assembly: AssemblyCompany("LockedIn")]
 [assembly: AssemblyTitle("LockedIn Setup")]
@@ -30,7 +31,7 @@ $compilerArgs = @('/nologo','/target:winexe','/optimize+','/platform:x64','/code
 & $csc @compilerArgs "/out:$remove" $attrs "$root\installer\Product.cs" "$root\installer\Uninstall.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Uninstaller compilation failed.' }
 $manifest = Join-Path $intermediate 'LockedIn.install'
-$hashes = [string[]]@('LockedIn per-user x64',$version,(Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash,(Get-FileHash -LiteralPath $remove -Algorithm SHA256).Hash)
+$hashes = [string[]]@('LockedIn per-user x64 v2',$version,(Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash,(Get-FileHash -LiteralPath $remove -Algorithm SHA256).Hash)
 [IO.File]::WriteAllLines($manifest,$hashes,[Text.Encoding]::ASCII)
 $payload = Join-Path $intermediate 'LockedIn.exe.gz'
 if (Test-Path -LiteralPath $payload) {

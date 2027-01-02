@@ -1,4 +1,34 @@
-# Enable browser sign-in for a LockedIn distribution
+# Publishing LockedIn
+
+## Publish a signed update
+
+On the publisher PC, choose the next three-part version and run this from the repository root.
+
+~~~powershell
+.\scripts\PrepareRelease.ps1 -Version 1.0.2
+~~~
+
+The command updates Windows and Rust together, builds both sign-in providers, runs the tests and signs the installer metadata using the original Windows-protected key.
+It verifies the finished downloads locally.
+It does not upload files or change Git tags.
+
+Commit the reviewed changes and tag that commit with the same version.
+Create a draft release in [sosa1996/LockedIn](https://github.com/sosa1996/LockedIn/releases).
+Attach both **LockedIn.Installer.exe** and **LockedIn.Portable.zip** from **artifacts/GitHub/1.0.2** before publishing it as the latest stable release.
+Use the matching folder and tag for each later version.
+Keep both files unchanged because the ZIP contains the signed record for the installer.
+GitHub generates the two source archives.
+
+Installed and portable copies check for a strictly higher version.
+Replacing files under the same tag does not trigger a new download.
+Keep **.local/release.key** private and available to this Windows user for each release.
+
+To rehearse an upgrade, keep a copy of the previous signed build’s entire test output folder.
+Run its **LockedIn.Tests.exe --rehearse-upgrade** with the path of the new **artifacts/GitHub/1.0.2** folder.
+It verifies the new files offline using the previous build’s public key.
+After publishing, run the new test host with **--verify-live-update** to check the public downloads without launching the installer.
+
+## Browser sign-in
 
 Register each provider once using a publisher account you control. Each person signs in on their provider’s website. The standard Windows release uses a [hosted service](Security.md#hosted-google-sign-in) for Google token exchange and renewal. Mail, events and all Microsoft requests go straight to the providers.
 

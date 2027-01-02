@@ -20,7 +20,7 @@ dependencies = [
 
 [[package]]
 name = "lockedin_core"
-version = "1.7.4"
+version = "1.0.1"
 dependencies = [
  "image-webp",
 ]

@@ -134,6 +134,7 @@ scripts/MakeInstaller.ps1
 scripts/Microsoft.application.json
 scripts/MicrosoftRegistration.ps1
 scripts/Package.ps1
+scripts/PrepareRelease.ps1
 scripts/ProviderIds.ps1
 scripts/ReleaseKey.ps1
 scripts/Rust.ps1
@@ -185,6 +186,7 @@ src/Providers/ProtocolMail.cs
 src/Providers/ProviderOptions.cs
 src/Providers/Synchronizer.cs
 src/Settings/DesktopIntegration.cs
+src/Settings/GitHubUpdates.cs
 src/Settings/MailSettings.cs
 src/Settings/PreferencesPages.cs
 src/Settings/Rules.cs
@@ -241,6 +243,7 @@ tests/ReaderLayout.cs
 tests/Program.cs
 tests/Providers.cs
 tests/Settings.cs
+tests/Updates.cs
 tests/SyncRecovery.cs
 tests/Windows.cs
 src/Providers/GoogleDevice.cs

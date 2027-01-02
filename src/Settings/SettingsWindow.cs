@@ -67,6 +67,7 @@ public sealed partial class MainWindow
         {
             this.parent = parent;
             edit = parent.prefs.Copy();
+            useUpdateFolder = !string.IsNullOrEmpty(edit.UpdateFolder);
             StyleWindow(this, SettingsText, owner);
             Width = Math.Min(1040, SystemParameters.WorkArea.Width - 30);
             Height = Math.Min(735, SystemParameters.WorkArea.Height - 34);
@@ -106,6 +107,8 @@ public sealed partial class MainWindow
             V(Line(), footer).Pos(content, 0, 2);
             Content = grid;
             Closing += (_, e) => { if (processing) e.Cancel = true; };
+            parent.UpdateStatusChanged += RefreshUpdates;
+            Closed += (_, _) => parent.UpdateStatusChanged -= RefreshUpdates;
             SizeChanged += (_, _) =>
             {
                 bool small = ActualWidth < 865;
@@ -147,6 +150,7 @@ public sealed partial class MainWindow
         {
             selected = pages.Any(p => p.Id == id) ? id : "accounts";
             heading.Text = pages.First(p => p.Id == selected).Title;
+            refreshUpdates = null;
             DrawNav();
             form.Children.Clear();
             viewer.ScrollToTop();
@@ -234,7 +238,7 @@ public sealed partial class MainWindow
             {
                 if (edit.Block.Concat(edit.Safe).Concat(edit.OtherSenders).Concat(edit.FocusedSenders).Any(x => !ValidSender(x)))
                     throw new UserProblem(L("Check senders under Junk Email. Enter addresses or @domains.", "تحقق من عناوين المرسلين أو المجالات في البريد غير الهام."));
-                if (edit.CheckUpdates)
+                if (useUpdateFolder && (edit.CheckUpdates || edit.UpdateFolder != parent.prefs.UpdateFolder || string.IsNullOrEmpty(edit.UpdateFolder)))
                     DesktopIntegration.ValidateUpdates(edit.UpdateFolder);
                 if (start != started)
                     DesktopIntegration.StartWithWindows(start);
@@ -243,8 +247,11 @@ public sealed partial class MainWindow
                     edit.TaskLists.Insert(0, "Tasks");
                 if (!edit.Calendars.Contains("Calendar"))
                     edit.Calendars.Insert(0, "Calendar");
+                bool updatesChanged = parent.prefs.CheckUpdates != edit.CheckUpdates || parent.prefs.UpdateFolder != edit.UpdateFolder;
+                bool disabledUpdates = parent.prefs.CheckUpdates && !edit.CheckUpdates;
                 db.Save(edit);
                 parent.prefs = edit;
+                if (updatesChanged) parent.UpdatePreferencesChanged(disabledUpdates);
                 if (changed)
                     parent.NetworkChanged();
                 parent.ApplyAppearance();

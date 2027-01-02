@@ -26,8 +26,9 @@ function New-LockedInArchive([string]$Name,[string[]]$Paths,[switch]$Portable) {
         $zip = [IO.Compression.ZipArchive]::new($sink,[IO.Compression.ZipArchiveMode]::Create,$true)
         try {
             foreach ($path in $Paths) {
-                $base = if ($path -eq 'LockedIn.exe') { $Release } else { $root }
-                $entry = $zip.CreateEntry($path,[IO.Compression.CompressionLevel]::Optimal)
+                $base = if ($path -in 'LockedIn.exe','lockedin-update.json') { $Release } else { $root }
+                $level = if ($path -eq 'lockedin-update.json') { [IO.Compression.CompressionLevel]::NoCompression } else { [IO.Compression.CompressionLevel]::Optimal }
+                $entry = $zip.CreateEntry($path,$level)
                 $entry.LastWriteTime = [DateTimeOffset]::new(2026,1,1,0,0,0,[TimeSpan]::Zero)
                 $stream = $entry.Open()
                 try {
@@ -41,7 +42,7 @@ function New-LockedInArchive([string]$Name,[string[]]$Paths,[switch]$Portable) {
     try {
         if ($verify.Entries.Count -ne $Paths.Count) {throw "Wrong number of files in $Name."}
         foreach ($entry in $verify.Entries) {
-            $base = if ($entry.FullName -eq 'LockedIn.exe') { $Release } else { $root }
+            $base = if ($entry.FullName -in 'LockedIn.exe','lockedin-update.json') { $Release } else { $root }
             $original = (Get-FileHash -LiteralPath (Join-Path $base $entry.FullName) -Algorithm SHA256).Hash
             $inputFile = $entry.Open()
             try { $actual = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($inputFile)) }
@@ -52,14 +53,12 @@ function New-LockedInArchive([string]$Name,[string[]]$Paths,[switch]$Portable) {
     } finally { $verify.Dispose() }
 }
 $portable = @('LockedIn.exe','README.md') + @($files | Where-Object { $_ -like 'docs/*' })
-New-LockedInArchive 'LockedIn-win-x64.zip' $portable -Portable
-New-LockedInArchive 'LockedIn-source.zip' $files
 $artifacts = @('LockedIn.exe','LockedInSetup.exe','LockedIn-win-x64.zip','LockedIn-source.zip')
 $manifest = Join-Path $Release 'lockedin-update.json'
 if ($SignUpdate) {
     $version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
     $digest = (Get-FileHash -LiteralPath (Join-Path $Release 'LockedInSetup.exe') -Algorithm SHA256).Hash
-    $bytes = $utf8.GetBytes(("LockedIn/win-x64{0}{1}{0}{2}{0}" -f [char]10,$version,$digest))
+    $bytes = $utf8.GetBytes(("LockedIn/releases/win-x64{0}{1}{0}{2}{0}" -f [char]10,$version,$digest))
     $protectedKey = [IO.File]::ReadAllBytes((Join-Path $root '.local/release.key'))
     $rsa = [Security.Cryptography.RSA]::Create()
     $public = [Security.Cryptography.RSA]::Create()
@@ -76,6 +75,8 @@ if ($SignUpdate) {
         $data = [ordered]@{Version=$version; Sha256=$digest; Signature=[Convert]::ToBase64String($signature)}
         [IO.File]::WriteAllText($manifest,($data | ConvertTo-Json),$utf8)
         $artifacts += 'lockedin-update.json'
+        # First, stored without compression, so GitHub needs to send only a short prefix.
+        $portable = @('lockedin-update.json') + $portable
         Write-Host 'PASS release manifest signed and verified'
     } finally {
         if ($plain) { [Array]::Clear($plain,0,$plain.Length) }
@@ -86,6 +87,8 @@ if ($SignUpdate) {
     # Never distribute a stale manifest left by a previously signed build.
     [IO.File]::Move($manifest,(Join-Path $root ('artifacts/previous-release-'+[Guid]::NewGuid().ToString('N')+'.json')))
 }
+New-LockedInArchive 'LockedIn-win-x64.zip' $portable -Portable
+New-LockedInArchive 'LockedIn-source.zip' $files
 $hashes = foreach ($f in $artifacts) {
     (Get-FileHash -LiteralPath (Join-Path $Release $f) -Algorithm SHA256).Hash.ToLowerInvariant() + '  ' + $f
 }

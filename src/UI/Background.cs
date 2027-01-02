@@ -115,7 +115,8 @@ public sealed partial class MainWindow
         StartHousekeeping();
         if (!prefs.Offline && accounts.Count > 0)
             _ = RunSync(true, false);
-        CheckPackage(false);
+        _ = Task.Run(() => DesktopIntegration.CollectPackages(DesktopIntegration.Packages, null));
+        ScheduleUpdates();
     }
 
     internal void StartHousekeeping()
@@ -129,6 +130,7 @@ public sealed partial class MainWindow
     {
         closing = true;
         StopReading();
+        updateJob?.Cancel();
         network.Cancel();
         if (!TestMode && readyUpdate is { } update)
         {
@@ -185,6 +187,11 @@ public sealed partial class MainWindow
     }
     partial void NetworkChanged()
     {
+        if (string.IsNullOrEmpty(prefs.UpdateFolder))
+        {
+            if (prefs.Offline && readyUpdate == null) CancelUpdate();
+            ScheduleUpdates();
+        }
         network.Cancel();
         network.Dispose();
         network = new CancellationTokenSource();
@@ -217,10 +224,9 @@ public sealed partial class MainWindow
                         DrawPage();
                 }
             }
-            if (Now >= nextUpdate)
+            if (!TestMode && Now >= nextUpdate)
             {
-                nextUpdate = Now + 86400;
-                CheckPackage(false);
+                _ = CheckPackageAsync(null, prefs.UpdateFolder);
             }
             if (prefs.Offline || accounts.Count == 0 || running)
                 return;
@@ -464,7 +470,6 @@ public sealed partial class MainWindow
         catch (Exception ex) when (ex is not OutOfMemoryException) { Toast(Problems.Describe(ex)); }
     }
     partial void CheckOrganizerReminders();
-    partial void CheckPackage(bool manual);
 }
 internal interface IDraftWindow
 {

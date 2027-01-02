@@ -11,6 +11,8 @@ $root = Split-Path -Parent $PSScriptRoot
 $releaseDir = (Get-Item -LiteralPath $Release -Force).FullName
 $version = ([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
 if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid project version.' }
+$identity = ([xml](Get-Content -LiteralPath (Join-Path $root 'src/app.manifest') -Raw)).assembly.assemblyIdentity.version
+if ($identity -cne "$version.0") { throw 'The Windows manifest version is out of sync.' }
 $files = @(Get-Content -LiteralPath (Join-Path $root 'SourceFiles.txt') | Where-Object { $_ })
 $expected = @('LockedIn.exe','LockedInSetup.exe','LockedIn-source.zip','LockedIn-win-x64.zip')
 $manifest = Join-Path $releaseDir 'lockedin-update.json'
@@ -33,12 +35,19 @@ foreach ($name in $expected) {
     }
 }
 Write-Host "PASS release checksums for $($expected.Count) files"
+foreach ($exe in 'LockedIn.exe','LockedInSetup.exe') {
+    $metadata = (Get-Item -LiteralPath (Join-Path $releaseDir $exe)).VersionInfo
+    if ($metadata.ProductVersion -cne $version -or $metadata.FileVersion -cne $version) {
+        throw "Mismatched Windows version in $exe."
+    }
+}
+Write-Host "PASS application and setup file and product versions match $version"
 if ($signed) {
     $data = Get-Content -LiteralPath $manifest -Raw | ConvertFrom-Json
     if ($data.Version -cne $version -or $data.Sha256 -cne $hashes['LockedInSetup.exe'].ToUpperInvariant()) {
         throw 'The update metadata refers to a different version or installer.'
     }
-    $message = [Text.Encoding]::UTF8.GetBytes(('LockedIn/win-x64{0}{1}{0}{2}{0}' -f [char]10,$version,$data.Sha256))
+    $message = [Text.Encoding]::UTF8.GetBytes(('LockedIn/releases/win-x64{0}{1}{0}{2}{0}' -f [char]10,$version,$data.Sha256))
     $key = [Security.Cryptography.RSA]::Create()
     try {
         $key.ImportFromPem([IO.File]::ReadAllText((Join-Path $root 'src/Assets/UpdateKey.pem')))
@@ -59,7 +68,7 @@ function Test-LockedInArchive([string]$Name, [string[]]$Paths) {
     try {
         foreach ($entry in $zip.Entries) {
             if (!$remaining.Remove($entry.FullName)) { throw "Duplicate or unexpected entry in $Name." }
-            $base = if ($entry.FullName -ceq 'LockedIn.exe') { $releaseDir } else { $root }
+            $base = if ($entry.FullName -cin 'LockedIn.exe','lockedin-update.json') { $releaseDir } else { $root }
             $item = Get-Item -LiteralPath (Join-Path $base $entry.FullName) -Force
             if ($item.PSIsContainer -or $item.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
                 $item.Length -ne $entry.Length) { throw "Size or type mismatch for $($entry.FullName)." }
@@ -73,5 +82,7 @@ function Test-LockedInArchive([string]$Name, [string[]]$Paths) {
     } finally { $zip.Dispose() }
 }
 Test-LockedInArchive 'LockedIn-source.zip' $files
-Test-LockedInArchive 'LockedIn-win-x64.zip' (@('LockedIn.exe','README.md') + @($files | Where-Object { $_ -like 'docs/*' }))
+$portable = @('LockedIn.exe','README.md') + @($files | Where-Object { $_ -like 'docs/*' })
+if ($signed) { $portable = @('lockedin-update.json') + $portable }
+Test-LockedInArchive 'LockedIn-win-x64.zip' $portable
 

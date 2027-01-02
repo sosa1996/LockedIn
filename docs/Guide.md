@@ -7,10 +7,10 @@ Download the installer or the portable ZIP from [LockedIn releases](https://gith
 Close other LockedIn windows before installing.
 
 **Installer**
-Run **LockedInSetup.exe** from your Windows account to install the app and add shortcuts.
+Run **LockedIn.Installer.exe** from your Windows account to install the app and add shortcuts.
 
 **Portable**
-Extract **LockedIn-win-x64.zip** into a folder and run **LockedIn.exe**.
+Extract **LockedIn.Portable.zip** into a writable folder and run **LockedIn.exe**.
 
 The Windows executables do not carry an Authenticode signature.
 Windows may show a warning.
@@ -75,7 +75,24 @@ Search runs across cached folders in the selected account. The initial sync brin
 - Portable means the binary needs no installation. Both versions share the Windows user's encrypted profile at **%LOCALAPPDATA%\LockedIn\Profile**. Mail does not travel with the EXE. Keep the database and profile key together. Windows DPAPI binds the key to this user context.
 - Settings → Storage backs up preferences, signatures, rules and templates for the same Windows profile. Account credentials, contacts and mail are excluded. Export irreplaceable messages, calendar entries and contacts before removing an account. Explicit EML, CSV and ICS exports are plaintext. Clearing the cache discards local annotations on downloaded mail.
 - The installer targets **%LOCALAPPDATA%\Programs\LockedIn**. Use Windows Installed apps or the included Uninstall.exe to remove the installed files. It retains your mail profile. For a portable copy, turn off Start with Windows and close the application before removing its program files.
-- Application updates are off by default. In Settings, choose a folder on a fixed local drive containing a newer **LockedInSetup.exe** and matching **lockedin-update.json**. Check manually, or enable daily checks on installed copies. The app checks the manifest signature and file hash and stages verified updates for exit. There is no public update service.
+
+### Automatic updates
+
+The official Windows downloads check GitHub daily while LockedIn is running and online.
+New stable versions download in the background and install after you exit.
+Minimizing the app keeps it running.
+The portable version replaces only **LockedIn.exe** in its existing folder.
+Your accounts, drafts, mail and settings stay in the same profile.
+
+Open **Settings → General → Startup and updates** to check now, cancel a pending update or turn automatic updates off.
+Canceling a GitHub update postpones the next automatic check for a day.
+You can still check manually.
+For a private distribution, **Update source** lets you select a local folder containing **LockedInSetup.exe** and its signed **lockedin-update.json**.
+This replaces GitHub checks and works offline.
+
+If the panel only offers a release folder, [download the updated build](https://github.com/sosa1996/LockedIn/releases/latest) once.
+Close the old version and run the new installer, or extract the portable ZIP into your portable folder.
+The app can then update itself.
 
 ## Build from the source archive or Git
 
@@ -89,7 +106,12 @@ This builds the Rust library offline from the included sources, runs its unit te
 
 Use **-MicrosoftManifest** with the Microsoft Graph-format Entra manifest to validate the registration and package Microsoft sign-in independently of Google. Use **-RequireBrowserSignIn** to require the Microsoft ID, a separate hosted Google ID and the sign-in service hostname. This produces a versioned folder under **artifacts** and checks both sign-in paths inside the executable. The [publisher instructions](Publisher.md) describe how to enable both providers without asking users to register their own apps. Source builds contain no publisher IDs by default.
 
-**-SignUpdate** is optional and only works with the original Windows-protected publishing key. The private key is excluded from source control and all archives. To start a separate distribution from a fresh copy, run **.\scripts\ReleaseKey.ps1 -ReplacePublicKey** before its first build, protect the resulting .local directory, and build with **-SignUpdate**. Existing clients will not trust that new key. Increment the three-part version in Directory.Build.props for future updates. Add new project files explicitly to SourceFiles.txt.
+**-SignUpdate** uses the Windows-protected publishing key.
+The private key is excluded from source control and all archives.
+For a separate distribution, generate a different key in a fresh checkout with **.\scripts\ReleaseKey.ps1 -ReplacePublicKey** and use your own release location.
+Keep the original key for all future updates to the same distribution.
+See [publishing a signed release](Publisher.md#publish-a-signed-update) for versioning and packaging.
+Add new project files explicitly to SourceFiles.txt.
 
 ### Verify an existing release
 

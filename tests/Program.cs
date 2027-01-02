@@ -43,6 +43,18 @@ internal static partial class Program
             Ui.ApplyTheme(new Preferences { Theme = Theme.Light, Arabic = false });
             bool fallback = managed || args.Contains("--expect-fallback");
             Check(RustCore.Enabled != fallback, fallback ? "Managed fallback active" : "Verified Rust library loaded and ABI matched");
+            if (args is ["--verify-update" or "--rehearse-upgrade", var release])
+            {
+                using var offline = new OfflineTraffic();
+                Task.Run(() => CheckPublishedUpdate(release, args[0] == "--rehearse-upgrade")).GetAwaiter().GetResult();
+                Check(offline.Attempts == 0, "packaging checks do not contact GitHub");
+                return 0;
+            }
+            if (args is ["--check-live-feed" or "--verify-live-update"])
+            {
+                Task.Run(() => LiveUpdateCheck(args[0] == "--verify-live-update")).GetAwaiter().GetResult();
+                return 0;
+            }
             if (args is ["--hosted-google-probe"])
             {
                 Task.Run(HostedGoogleProbe).GetAwaiter().GetResult();
@@ -132,6 +144,12 @@ internal static partial class Program
             CoreParity();
             if (args.Contains("--core-only"))
                 return 0;
+            using (var offline = new OfflineTraffic())
+            {
+                Task.Run(UpdateChecks).GetAwaiter().GetResult();
+                Check(offline.Attempts == 0, "update fixtures never access the network");
+            }
+            if (args.Contains("--updates-only")) return 0;
             VaultTests();
             using (var probes = new OfflineTraffic())
             {

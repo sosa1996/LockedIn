@@ -43,124 +43,316 @@ internal static class DesktopIntegration
         if (path.Length < 3 || !Local(path) || !Directory.Exists(path))
             throw new UserProblem(L("Select an existing folder on a fixed local drive for signed releases.", "حدد مجلدًا موجودًا على قرص محلي ثابت للإصدارات الموقعة."));
     }
+    internal static readonly Version Current = new(typeof(App).Assembly.GetName().Version!.ToString(3));
+    internal static readonly bool PublicBuild = typeof(App).Assembly
+        .GetCustomAttributes(typeof(System.Reflection.AssemblyMetadataAttribute), false)
+        .Cast<System.Reflection.AssemblyMetadataAttribute>().Any(a => a.Key == "GitHubUpdates" && a.Value == "true");
+    internal static string Packages => IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+        "LockedIn", "Packages");
+
+    internal static RSA UpdateKey()
+    {
+        using var reader = new StreamReader(typeof(App).Assembly.GetManifestResourceStream("LockedIn.UpdateKey.pem")!);
+        var key = RSA.Create();
+        key.ImportFromPem(reader.ReadToEnd());
+        return key;
+    }
+
     internal static bool Verify(ReleaseInfo info, RSA key)
     {
-        if (!Version.TryParse(info.Version, out var version) || version.Build < 0 || version.Revision != -1 ||
-            !Regex.IsMatch(info.Sha256 ?? "", "^[A-F0-9]{64}$") || string.IsNullOrWhiteSpace(info.Signature))
+        if (!GitHubUpdates.ReleaseVersion(info.Version, out _) ||
+            !Regex.IsMatch(info.Sha256 ?? "", @"\A[A-F0-9]{64}\z") || string.IsNullOrWhiteSpace(info.Signature))
             return false;
-        var bytes = Encoding.UTF8.GetBytes("LockedIn/win-x64\n" + info.Version + "\n" + info.Sha256 + "\n");
+        // A separate signature namespace prevents pre-reset builds (up to
+        // 1.7.4) from being replayed as newer than public version 1.0.1.
+        var bytes = Encoding.UTF8.GetBytes("LockedIn/releases/win-x64\n" + info.Version + "\n" + info.Sha256 + "\n");
         try
         {
             return key.VerifyData(bytes, Convert.FromBase64String(info.Signature), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
         }
         catch (FormatException) { return false; }
     }
-    internal static ReleaseInfo? Inspect(string directory)
+    internal static ReleaseInfo ParseSigned(byte[] bytes, RSA key)
+    {
+        if (bytes.Length is 0 or > 8192) throw new InvalidDataException();
+        var info = JsonSerializer.Deserialize<ReleaseInfo>(bytes, new JsonSerializerOptions { AllowDuplicateProperties = false });
+        if (info == null || !Verify(info, key))
+            throw new UserProblem(L("Update signature verification failed. Nothing was run.", "فشل التحقق من توقيع التحديث. لم يتم تشغيل أي ملف."));
+        return info;
+    }
+    internal static ReleaseInfo ReadLocalManifest(string directory)
     {
         ValidateUpdates(directory);
         var file = new FileInfo(IOPath.Combine(directory, ReleaseFile));
         if (!file.Exists)
-            throw new UserProblem(L("No lockedin-update.json release manifest was found in the folder.", "لم يُعثر على ملف الإصدار lockedin-update.json في المجلد."));
-        if (file.Length > 8192 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            throw new FormatException();
-        var info = JsonSerializer.Deserialize<ReleaseInfo>(File.ReadAllBytes(file.FullName)) ?? throw new FormatException();
-        var asm = typeof(App).Assembly;
-        using var reader = new StreamReader(asm.GetManifestResourceStream("LockedIn.UpdateKey.pem")!);
-        using var key = RSA.Create();
-        key.ImportFromPem(reader.ReadToEnd());
-        if (!Verify(info, key))
-            throw new UserProblem(L("Update signature verification failed. Nothing was run.", "فشل التحقق من توقيع التحديث. لم يتم تشغيل أي ملف."));
-        return Version.Parse(info.Version) > asm.GetName().Version ? info : null;
+            throw new UserProblem(L("No signed update was found in the folder.", "لم يُعثر على تحديث موقّع في المجلد."));
+        if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+        using var input = file.OpenRead();
+        if (input.Length > 8192) throw new InvalidDataException();
+        var bytes = new byte[input.Length];
+        input.ReadExactly(bytes);
+        using var key = UpdateKey();
+        return ParseSigned(bytes, key);
     }
-    public static string Stage(string source, ReleaseInfo info)
+    internal static ReleaseInfo? Inspect(string directory)
+    {
+        var info = ReadLocalManifest(directory);
+        return Version.Parse(info.Version) > Current ? info : null;
+    }
+
+    static string Destination(string directory, ReleaseInfo info)
+    {
+        if (!Regex.IsMatch(info.Sha256, @"\A[A-F0-9]{64}\z")) throw new InvalidDataException();
+        ValidateUpdates(directory);
+        return IOPath.Combine(directory, "update-" + info.Sha256 + ".exe");
+    }
+    internal static string? Cached(string directory, ReleaseInfo info)
+    {
+        Directory.CreateDirectory(directory);
+        var path = Destination(directory, info);
+        var file = new FileInfo(path);
+        if (!file.Exists) return null;
+        if (file.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidDataException();
+        using var input = file.OpenRead();
+        return Matches(info, input) ? path : null;
+    }
+    static bool Matches(ReleaseInfo info, FileStream input) =>
+        input.Length is > 0 and <= GitHubUpdates.MaxPackage && Convert.ToHexString(SHA256.HashData(input)) == info.Sha256;
+
+    internal static async Task<string> Stage(Stream source, string directory, ReleaseInfo info, long length,
+        CancellationToken ct, IProgress<int>? progress = null)
+    {
+        if (length is <= 0 or > GitHubUpdates.MaxPackage) throw new InvalidDataException();
+        var dest = Destination(directory, info);
+        string temp = IOPath.Combine(directory, "update-" + Guid.NewGuid().ToString("N") + ".partial");
+        try
+        {
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            await using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65536, true))
+            {
+                byte[] buffer = new byte[65536];
+                long total = 0;
+                int last = -1;
+                while (true)
+                {
+                    int n = await source.ReadAsync(buffer, ct).ConfigureAwait(false);
+                    if (n == 0) break;
+                    total += n;
+                    if (total > length) throw new InvalidDataException();
+                    digest.AppendData(buffer, 0, n);
+                    await output.WriteAsync(buffer.AsMemory(0, n), ct).ConfigureAwait(false);
+                    int percent = (int)(total * 100 / length);
+                    if (percent != last) progress?.Report(last = percent);
+                }
+                if (total != length || Convert.ToHexString(digest.GetHashAndReset()) != info.Sha256)
+                    throw new UserProblem(L("The update download failed verification.", "فشل التحقق من ملف التحديث المنزّل."));
+                output.Flush(true);
+            }
+            ct.ThrowIfCancellationRequested();
+            File.Move(temp, dest, true);
+            return dest;
+        }
+        finally { if (File.Exists(temp)) File.Delete(temp); }
+    }
+
+    internal static async Task<string> StageLocal(string source, ReleaseInfo info, CancellationToken ct, IProgress<int>? progress)
     {
         ValidateUpdates(source);
+        if (Cached(Packages, info) is { } cached) return cached;
         var file = new FileInfo(IOPath.Combine(source, FileName));
-        if (!file.Exists || file.Length > 512 * 1024 * 1024 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
-            throw new FileNotFoundException();
-        var stage = IOPath.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "LockedIn", "Packages");
-        Directory.CreateDirectory(stage);
-        ValidateUpdates(stage);
-        string dest = IOPath.Combine(stage, info.Sha256 + ".exe");
-        if (!File.Exists(dest))
-        {
-            string temp = IOPath.Combine(stage, Ids.New() + ".tmp");
-            try
-            {
-                File.Copy(file.FullName, temp);
-                using (var f = File.OpenRead(temp))
-                    VerifyDigest(info, f);
-                File.Move(temp, dest, false);
-            }
-            finally { if (File.Exists(temp)) File.Delete(temp); }
-        }
-        using (var f = File.OpenRead(dest))
-            VerifyDigest(info, f);
-        return dest;
+        if (!file.Exists || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new FileNotFoundException();
+        using var input = file.OpenRead();
+        return await Stage(input, Packages, info, input.Length, ct, progress).ConfigureAwait(false);
     }
-    static void VerifyDigest(ReleaseInfo info, Stream stream)
+
+    internal static void CollectPackages(string directory, string? keep)
     {
-        if (Convert.ToHexString(SHA256.HashData(stream)) != info.Sha256)
-            throw new UserProblem(L("The update file failed verification.", "فشل التحقق من ملف التحديث."));
+        try
+        {
+            if (!Directory.Exists(directory)) return;
+            ValidateUpdates(directory);
+            foreach (var entry in new DirectoryInfo(directory).EnumerateFiles("update-*"))
+            {
+                if (entry.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
+                    string.Equals(entry.FullName, keep, StringComparison.OrdinalIgnoreCase)) continue;
+                if (Regex.IsMatch(entry.Name, @"\Aupdate-([A-F0-9]{64}\.exe|[a-f0-9]{32}\.partial)\z") &&
+                    entry.LastWriteTimeUtc < DateTime.UtcNow.AddHours(-24)) entry.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or UserProblem) { }
     }
+
+    internal static FileStream LockVerifiedPackage(string directory, string staged, ReleaseInfo info,
+        Version current, RSA key)
+    {
+        if (!Verify(info, key) || Version.Parse(info.Version) <= current ||
+            staged != Destination(directory, info) || File.GetAttributes(staged).HasFlag(FileAttributes.ReparsePoint))
+            throw new InvalidDataException();
+        var file = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
+        try
+        {
+            if (!Matches(info, file)) throw new InvalidDataException();
+            return file;
+        }
+        catch { file.Dispose(); throw; }
+    }
+
     public static void RunStaged(string staged, ReleaseInfo info)
     {
-        using var file = new FileStream(staged, FileMode.Open, FileAccess.Read, FileShare.Read);
-        VerifyDigest(info, file);
-        // The signed per-user installer waits for this instance to exit.
-        var p = new ProcessStartInfo(staged) { UseShellExecute = false, WorkingDirectory = IOPath.GetDirectoryName(staged)! };
-        p.ArgumentList.Add("--update");
+        using var key = UpdateKey();
+        // Do the last digest check while denying writes and deletion through launch.
+        using var file = LockVerifiedPackage(Packages, staged, info, Current, key);
+        var p = new ProcessStartInfo(staged) { UseShellExecute = false, WorkingDirectory = Packages };
+        p.ArgumentList.Add(Installed ? "--update" : "--update-portable");
         p.ArgumentList.Add(Environment.ProcessId.ToString(CultureInfo.InvariantCulture));
-        Process.Start(p)?.Dispose();
+        if (!Installed) p.ArgumentList.Add(Environment.ProcessPath!);
+        using var process = Process.Start(p) ?? throw new IOException();
     }
 }
 
 public sealed partial class MainWindow
 {
     (string File, ReleaseInfo Info)? readyUpdate;
-    partial void CheckPackage(bool manual)
+    CancellationTokenSource? updateJob;
+    event Action? UpdateStatusChanged;
+    string updateSource = "";
+    string updateStatus = "";
+    int updateProgress = -1;
+    bool updateError;
+    const int UpdateDay = 24 * 60 * 60;
+    static string UpdateId => DesktopIntegration.Current + (DesktopIntegration.Installed ? "-installed" : "-portable");
+    long LastCheck => vault.Get<long>("github-update", UpdateId);
+
+    internal static long NextCheck(Preferences prefs, long last, long now)
     {
-        if (!manual && !prefs.CheckUpdates)
-            return;
-        _ = CheckPackageAsync(this, prefs.UpdateFolder, manual);
+        if (!prefs.CheckUpdates || prefs.Offline && string.IsNullOrEmpty(prefs.UpdateFolder))
+            return long.MaxValue;
+        if (string.IsNullOrEmpty(prefs.UpdateFolder) && last > 0 && last <= now)
+            return Math.Max(now + 12, last + UpdateDay);
+        return now + 12;
     }
-    async Task CheckPackageAsync(Window owner, string path, bool manual)
+    void ScheduleUpdates()
     {
+        nextUpdate = TestMode || readyUpdate != null || updateJob != null ? long.MaxValue : NextCheck(prefs, LastCheck, Now);
+    }
+    void UpdatePreferencesChanged(bool disabled)
+    {
+        // Saving the same folder just used for a manual check must not discard
+        // the user's confirmed download. A different source invalidates it.
+        if (disabled || !string.Equals(updateSource, prefs.UpdateFolder, StringComparison.OrdinalIgnoreCase))
+            CancelUpdate();
+        ScheduleUpdates();
+    }
+    void UpdateStatus(string text, int progress = -1, bool error = false)
+    {
+        updateStatus = text;
+        updateProgress = progress;
+        updateError = error;
+        UpdateStatusChanged?.Invoke();
+    }
+    void CancelUpdate(bool defer = false)
+    {
+        updateJob?.Cancel();
+        readyUpdate = null;
+        nextUpdate = Now + UpdateDay;
+        if (defer && updateSource == "") vault.Put("github-update", UpdateId, Now);
+        UpdateStatus("");
+    }
+    async Task CheckPackageAsync(Window? owner, string path)
+    {
+        bool manual = owner != null;
+        bool online = string.IsNullOrEmpty(path);
+        if (closing || updateJob != null || readyUpdate != null ||
+            !manual && (!prefs.CheckUpdates || TestMode) || online && prefs.Offline)
+        {
+            ScheduleUpdates();
+            return;
+        }
+
+        using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
+        var ct = job.Token;
+        updateJob = job;
+        updateSource = path;
+        nextUpdate = long.MaxValue;
+        UpdateStatus(L("Checking for updates…", "جارٍ البحث عن تحديثات…"));
         try
         {
-            var info = await Task.Run(() => DesktopIntegration.Inspect(path));
-            if (closing)
-                return;
+            job.CancelAfter(TimeSpan.FromSeconds(50));
+            GitHubPackage? package = null;
+            ReleaseInfo? info;
+            if (online)
+            {
+                using var key = DesktopIntegration.UpdateKey();
+                package = await GitHubUpdates.Latest(GitHubUpdates.Client, DesktopIntegration.Current, key, ct);
+                info = package?.Info;
+            }
+            else info = await Task.Run(() => DesktopIntegration.Inspect(path), ct);
+            ct.ThrowIfCancellationRequested();
+            if (closing) return;
             if (info == null)
             {
-                if (manual)
-                    Dialogs.Info(owner, AppTitle, L("No newer signed version in this folder.", "لا يوجد إصدار موقّع أحدث في هذا المجلد."));
+                if (online) vault.Put("github-update", UpdateId, Now);
+                nextUpdate = Now + UpdateDay;
+                UpdateStatus(online ? L("You’re up to date.", "لديك أحدث إصدار.") :
+                    L("No newer release in this folder.", "لا يوجد إصدار أحدث في هذا المجلد."));
                 return;
             }
-            if (manual || !DesktopIntegration.Installed)
+            job.CancelAfter(Timeout.Infinite);
+            if (owner != null && (!owner.IsVisible || !Dialogs.Confirm(owner, "LockedIn " + info.Version,
+                L("Download this verified update and apply it when you exit LockedIn?",
+                    "هل تريد تنزيل هذا التحديث الموثّق وتطبيقه عند الخروج من LockedIn؟"))))
             {
-                if (!Dialogs.Confirm(owner, AppTitle + " " + info.Version, L("Install this verified version for your Windows account when you exit LockedIn? Portable files stay in place.",
-                    "هل تريد تثبيت الإصدار الموثّق لحساب Windows عند الخروج من التطبيق؟ ستظل الملفات المحمولة في مكانها.")))
-                    return;
-            }
-            var staged = await Task.Run(() => DesktopIntegration.Stage(path, info));
-            if (closing)
+                if (online) vault.Put("github-update", UpdateId, Now);
+                nextUpdate = Now + UpdateDay;
+                UpdateStatus(L($"Version {info.Version} is available.", $"الإصدار {info.Version} متاح."));
                 return;
+            }
+            ct.ThrowIfCancellationRequested();
+            job.CancelAfter(TimeSpan.FromMinutes(15));
+            string downloading = L($"Downloading version {info.Version}", $"جارٍ تنزيل الإصدار {info.Version}");
+            UpdateStatus(downloading, 0);
+            var progress = new Progress<int>(value =>
+            {
+                if (updateJob == job && !ct.IsCancellationRequested && !closing && readyUpdate == null)
+                    UpdateStatus(downloading, value);
+            });
+            string staged = await Task.Run(() => package == null
+                ? DesktopIntegration.StageLocal(path, info, ct, progress)
+                : GitHubUpdates.Download(GitHubUpdates.Client, package, DesktopIntegration.Packages, ct, progress), ct);
+            ct.ThrowIfCancellationRequested();
+            if (closing) return;
             readyUpdate = (staged, info);
-            Toast(L("Verified update will install when LockedIn exits.", "سيُثبت التحديث الموثّق عند خروج التطبيق."));
+            UpdateStatus(L($"Version {info.Version} is ready. It will install when you exit LockedIn.",
+                $"الإصدار {info.Version} جاهز. سيُثبت عند خروجك من LockedIn."));
+            if (!manual) Toast(updateStatus);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (closing)
-                return;
-            if (manual)
-                Dialogs.Info(owner, AppTitle, Problems.Describe(ex));
-            else
-                activity.Insert(0, L("Update check · ", "التحقق من التحديث · ") + Problems.Describe(ex));
+            if (closing) return;
+            if (job.IsCancellationRequested && updateStatus == "") return;
+            nextUpdate = Now + 3600;
+            string reason = ex is JsonException or KeyNotFoundException or InvalidDataException or CryptographicException
+                ? L("Couldn’t verify the update. Your version is unchanged.", "تعذّر التحقق من التحديث. لم يتغير الإصدار.")
+                : Problems.Describe(ex);
+            UpdateStatus(reason, error: true);
+        }
+        finally
+        {
+            updateJob = null;
+            if (!closing)
+            {
+                if (nextUpdate == long.MaxValue && readyUpdate == null) ScheduleUpdates();
+                UpdateStatusChanged?.Invoke();
+            }
         }
     }
+
     internal sealed partial class SettingsDialog
     {
+        Action? refreshUpdates;
+        bool useUpdateFolder;
+        void RefreshUpdates() => refreshUpdates?.Invoke();
+
         void Startup()
         {
             Section(L("Windows", "Windows"));
@@ -168,10 +360,25 @@ public sealed partial class MainWindow
                 Tick(L("Minimize to the notification area", "تصغير إلى منطقة الإعلام"), edit.Tray, v => edit.Tray = v),
                 Note(L("Closing the last window stops background mail and reminders. Minimize to keep them running.",
                     "يتوقف البريد والتذكير في الخلفية عند إغلاق آخر نافذة. صغّرها لإبقاء التطبيق قيد التشغيل.")));
-            Section(L("Application updates", "تحديثات التطبيق"), L("Choose a local folder with a signed lockedin-update.json and LockedInSetup.exe. No update server is contacted. Installed copies can stage a newer verified package daily and apply it at exit. Portable copies ask before installing a separate copy.",
-                "اختر مجلدًا محليًا يحتوي على lockedin-update.json موقّع وLockedInSetup.exe. لا يتم الاتصال بخادم تحديثات. يمكن للنسخة المثبتة تجهيز تحديث موثّق يوميًا وتطبيقه عند الخروج. تطلب النسخة المحمولة الموافقة أولاً."));
+            Section(L("Application updates", "تحديثات التطبيق"));
+            var version = L($"Version {DesktopIntegration.Current}", $"الإصدار {DesktopIntegration.Current}");
+            var kind = DesktopIntegration.Installed ? L("Installed", "مثبّت") : L("Portable", "محمول");
+            var label = Txt("LockedIn   ·   " + version + "   ·   " + kind, 14, "Text", true, true);
+            var status = Note("");
+            var progress = new ProgressBar { Minimum = 0, Maximum = 100, Height = 4, Margin = new Thickness(0, 2, 0, 8) };
+            var check = ActionButton(L("Check for updates", "التحقق من التحديثات"),
+                () => _ = parent.CheckPackageAsync(this, edit.UpdateFolder), SyncIcon, true);
+            var cancel = ActionButton(L("Cancel update", "إلغاء التحديث"), () => parent.CancelUpdate(defer: true), "\uE711");
+            var controls = new WrapPanel();
+            controls.Children.Add(check);
+            controls.Children.Add(cancel);
+            Add(Card(V(label, status, progress, controls), 9, 16, "Canvas").Space(0, 7, 0, 12));
+
+            var automatic = Tick(L("Update LockedIn automatically", "تحديث LockedIn تلقائيًا"), edit.CheckUpdates,
+                v => { edit.CheckUpdates = v; RefreshUpdates(); });
+            var details = Note("");
+            Add(automatic, details);
             var path = Box(edit.UpdateFolder, ltr: true);
-            path.TextChanged += (_, _) => edit.UpdateFolder = path.Text.Trim();
             var folder = Cols(-2, -1);
             path.Named(L("Release folder", "مجلد الإصدار")).Pos(folder);
             IB(FolderIcon, L("Select folder", "اختيار مجلد"), () =>
@@ -180,9 +387,61 @@ public sealed partial class MainWindow
                 if (d.ShowDialog(this) == true)
                     path.Text = d.FolderName;
             }, 17, 39).Pos(folder, 1);
-            Add(folder, Tick(L("Automatically check and apply signed updates", "التحقق من التحديثات الموقّعة وتطبيقها تلقائيًا"), edit.CheckUpdates, v => edit.CheckUpdates = v),
-                ActionButton(L("Check for updates", "التحقق من التحديثات"), () => _ = parent.CheckPackageAsync(this, edit.UpdateFolder, true), SyncIcon));
-            Add(Note(L("Updates are off by default and affect LockedIn only.", "التحديثات معطلة افتراضيًا وتخص هذا التطبيق فقط.")));
+            string IdleStatus()
+            {
+                if (useUpdateFolder) return L("Check for a signed release in your folder.", "ابحث عن إصدار موقّع في مجلدك.");
+                long last = parent.LastCheck;
+                return last > 0 && last <= Now ? L("Last checked ", "آخر تحقق ") + When(last) :
+                    L("Updates come from the official GitHub releases.", "التحديثات من الإصدارات الرسمية على GitHub.");
+            }
+            void Display()
+            {
+                if (selected != "startup") return;
+                bool busy = parent.updateJob != null;
+                bool staged = parent.readyUpdate != null;
+                bool local = useUpdateFolder;
+                bool offline = !local && (edit.Offline || parent.prefs.Offline);
+                bool empty = local && string.IsNullOrWhiteSpace(path.Text);
+                bool showStatus = busy || staged || (!offline && !empty && parent.updateStatus != "" &&
+                    string.Equals(parent.updateSource, edit.UpdateFolder, StringComparison.OrdinalIgnoreCase));
+                status.Text = showStatus ? parent.updateStatus : offline
+                    ? L("Checks are paused while you’re offline.", "يتوقف التحقق أثناء العمل دون اتصال.") : IdleStatus();
+                status.SetResourceReference(TextBlock.ForegroundProperty, showStatus && parent.updateError ? "Danger" : "Muted");
+                progress.ShowIf(busy);
+                progress.IsIndeterminate = busy && parent.updateProgress < 0;
+                if (busy && parent.updateProgress >= 0)
+                {
+                    progress.Value = parent.updateProgress;
+                    status.Text += $"   {parent.updateProgress}%";
+                }
+                check.ShowIf(!busy && !staged);
+                check.IsEnabled = !offline && !empty;
+                cancel.ShowIf(busy || staged);
+                folder.ShowIf(local);
+                details.Text = !edit.CheckUpdates
+                    ? L("Automatic updates are off. You can still check for updates here.",
+                        "التحديثات التلقائية متوقفة. لا يزال بإمكانك التحقق من التحديثات هنا.")
+                    : local
+                    ? L("Check this folder daily instead of GitHub. Use the signed release files from the publisher.",
+                        "تحقق من هذا المجلد يوميًا بدلًا من GitHub. استخدم ملفات الإصدار الموقّعة من الناشر.")
+                    : L("Check GitHub daily and download signed updates in the background. Changes apply the next time you exit.",
+                        "التحقق من GitHub يوميًا وتنزيل التحديثات الموقّعة في الخلفية. تُطبّق التغييرات عند الخروج من التطبيق.");
+            }
+            path.TextChanged += (_, _) => { if (useUpdateFolder) edit.UpdateFolder = path.Text.Trim(); Display(); };
+            var custom = Tick(L("Use a local update folder", "استخدام مجلد تحديث محلي"), useUpdateFolder, value =>
+            {
+                useUpdateFolder = value;
+                edit.UpdateFolder = useUpdateFolder ? path.Text.Trim() : "";
+                Display();
+            });
+            Add(new Expander
+            {
+                Header = L("Update source", "مصدر التحديثات"),
+                IsExpanded = useUpdateFolder,
+                Content = V(custom, folder).Space(3, 6, 0, 0)
+            });
+            refreshUpdates = Display;
+            Display();
         }
     }
 }

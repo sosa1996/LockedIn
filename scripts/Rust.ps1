@@ -19,6 +19,9 @@ try {
     if ($hostInfo -notmatch '^host: x86_64-pc-windows-(gnu|msvc)$') { throw 'Use an x64 Windows Rust toolchain.' }
     $target=Join-Path $base 'artifacts/rust'
     $flags=@('--locked','--offline','--release','--target-dir',$target)
+    $version = ([xml](Get-Content -LiteralPath (Join-Path $base 'Directory.Build.props') -Raw)).Project.PropertyGroup.Version
+    $crate = (Get-Content -LiteralPath 'Cargo.toml' | Select-String '^version = "([0-9.]+)"$').Matches.Groups[1].Value
+    if ($crate -cne $version) { throw 'Version mismatch. Use scripts/PrepareRelease.ps1 to update both Windows and Rust.' }
     $known = Get-Content -LiteralPath '.\dependencies.json' -Raw | ConvertFrom-Json
     if (($known.name | Sort-Object) -join ',' -cne 'byteorder-lite,image-webp,quick-error') {
         throw 'Unexpected Rust source list. Review the package graph and notices before releasing.'
@@ -41,7 +44,7 @@ try {
     }
     if ($Test) {
         $packages = (cargo metadata --locked --offline --format-version 1 | ConvertFrom-Json).packages
-        $expected = @('lockedin_core@1.7.4') + @($known | ForEach-Object { $_.name + '@' + $_.version })
+        $expected = @("lockedin_core@$version") + @($known | ForEach-Object { $_.name + '@' + $_.version })
         $actual = @($packages | ForEach-Object { $_.name + '@' + $_.version })
         if ($LASTEXITCODE -or (Compare-Object $expected $actual) -or
             ($packages.targets.kind | Where-Object { $_ -in 'custom-build','proc-macro' })) {
