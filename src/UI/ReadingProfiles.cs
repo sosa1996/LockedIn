@@ -124,7 +124,7 @@ public sealed partial class MainWindow
                 // Don't steal a second click from native word/address selection.
                 Watch();
                 pending = new DispatcherTimer(DispatcherPriority.Input)
-                    { Interval = TimeSpan.FromMilliseconds(Forms.SystemInformation.DoubleClickTime) };
+                    { Interval = TimeSpan.FromMilliseconds(GetDoubleClickTime()) };
                 pending.Tick += (_, _) =>
                 {
                     Close();

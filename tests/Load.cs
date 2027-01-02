@@ -47,13 +47,13 @@ internal static partial class Program
         Console.WriteLine("BENCH encrypted reopen: " + sw.ElapsedMilliseconds + " ms");
         void Run(string name, Func<bool> op)
         {
-            var measures = new long[5];
+            var measures = new double[5];
             for (int i = 0; i < measures.Length; i++)
             {
                 sw.Restart();
                 if (!op())
                     throw new Exception("Wrong result " + name);
-                measures[i] = sw.ElapsedMilliseconds;
+                measures[i] = Math.Round(sw.Elapsed.TotalMilliseconds, 3);
             }
             Console.WriteLine("BENCH " + name + " ms, first: " + measures[0] + ", median: " + measures.Order().ElementAt(2) + ", max: " + measures.Max());
         }
@@ -63,6 +63,14 @@ internal static partial class Program
         Run("focused with threads", () => clean.List(new(Other: false, Threads: true))[0].GroupSize == 3);
         Run("individual account with threads", () => clean.List(new(Ids.Local, Threads: true))[0].GroupSize == 3);
         Run("deep page", () => clean.List(new(Offset: 99850))[149].Subject == "Review notes " + (99999 % 700));
+        var previousPage = clean.List(new(Offset: 99700))[^1];
+        Run("deep page by last row", () => clean.List(new(), previousPage)[149].Subject == "Review notes " + (99999 % 700));
+        var threadPage = new MailQuery(Threads: true, Offset: 33000);
+        var threadAnchor = clean.List(threadPage with { Limit = 1, Offset = 32999 }).Single();
+        var target = clean.List(threadPage).Select(x => x.Id).ToArray();
+        Run("deep conversation page by offset", () => clean.List(threadPage).Select(x => x.Id).SequenceEqual(target));
+        Run("deep conversation page by last row", () =>
+            clean.List(threadPage with { Offset = 0 }, threadAnchor).Select(x => x.Id).SequenceEqual(target));
         Run("FTS English + Arabic", () => clean.List(new(Search: "unique-keyword ميزانية", Limit: 300)).Count == 200);
         Run("unified unread counts", () => clean.Counts()[(Ids.All, Folders.Inbox)] == 50000);
         Run("sender suggestions", () => clean.Addresses("tester12").Count > 0);

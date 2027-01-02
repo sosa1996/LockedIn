@@ -9,8 +9,10 @@ public sealed partial class MainWindow
         foreach (var button in selectionButtons)
             button.IsEnabled = enabled;
     }
+    double ribbonWidth;
     void DrawRibbon()
     {
+        ribbonWidth = WorkspaceWidth;
         selectionButtons.Clear();
         ribbon.ShowIf(prefs.Ribbon);
         if (!prefs.Ribbon)

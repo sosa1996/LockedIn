@@ -63,6 +63,7 @@ docs/Rust.md
 docs/Security.md
 docs/Test-results.txt
 docs/Tests.md
+installer/Payload.cs
 installer/Product.cs
 installer/Setup.cs
 installer/Uninstall.cs
@@ -179,6 +180,7 @@ src/Providers/GoogleMail.cs
 src/Providers/GraphMail.cs
 src/Providers/Imap.cs
 src/Providers/ImapInventory.cs
+src/Providers/MailCache.cs
 src/Providers/MailSync.cs
 src/Providers/OAuth.cs
 src/Providers/OAuthResponses.cs
@@ -214,8 +216,10 @@ src/UI/Ribbon.cs
 src/UI/SearchAndKeys.cs
 src/UI/Shell.cs
 src/UI/Ui.cs
+src/UI/WindowsTray.cs
 tests/ActionLayout.cs
 tests/BrowserSignIn.cs
+tests/CacheWindow.cs
 tests/Compose.cs
 tests/EmailContent.cs
 tests/Favorites.cs

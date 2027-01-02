@@ -21,6 +21,10 @@ public sealed partial class MainWindow : Window
         vault = new Vault(directory);
         prefs = vault.LoadPreferences();
         accounts = vault.Accounts();
+        // Read the first page while WPF builds the shell. No network request or
+        // unread-count scan needs to finish before the inbox can be painted.
+        var initial = ActiveQuery();
+        openingPage = (initial, ReadPage(initial, null));
         ApplyTheme(prefs);
         StyleWindow(this, AppTitle);
         ResizeMode = ResizeMode.CanResize;
@@ -51,6 +55,7 @@ public sealed partial class MainWindow : Window
         {
             SourceInitialized += (_, _) => FitMonitor();
             SystemEvents.DisplaySettingsChanged += OnDisplayChange;
+            SystemEvents.PowerModeChanged += OnPowerModeChanged;
         }
         if (prefs.Maximized)
             WindowState = WindowState.Maximized;
@@ -60,6 +65,7 @@ public sealed partial class MainWindow : Window
         {
             SystemEvents.UserPreferenceChanged -= OnSystemTheme;
             SystemEvents.DisplaySettingsChanged -= OnDisplayChange;
+            SystemEvents.PowerModeChanged -= OnPowerModeChanged;
             lifetime.Cancel();
             StopServices();
             vault.Dispose();
@@ -69,7 +75,12 @@ public sealed partial class MainWindow : Window
         {
             InitializeShell();
         }
-        catch { SystemEvents.UserPreferenceChanged -= OnSystemTheme; SystemEvents.DisplaySettingsChanged -= OnDisplayChange; vault.Dispose(); throw; }
+        catch { SystemEvents.UserPreferenceChanged -= OnSystemTheme; SystemEvents.DisplaySettingsChanged -= OnDisplayChange; SystemEvents.PowerModeChanged -= OnPowerModeChanged; vault.Dispose(); throw; }
+    }
+    void OnPowerModeChanged(object sender, PowerModeChangedEventArgs e)
+    {
+        if (e.Mode == PowerModes.Resume)
+            Dispatcher.InvokeAsync(() => { if (!closing && !lifetime.IsCancellationRequested) ScheduleUpdates(); });
     }
     void OnDisplayChange(object? sender, EventArgs e) => Dispatcher.InvokeAsync(FitMonitor);
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -79,6 +90,19 @@ public sealed partial class MainWindow : Window
     {
         public int Left, Top, Right, Bottom;
     }
+    [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+    struct MonitorInfo
+    {
+        public uint Size;
+        public NativeRect Bounds, Work;
+        public uint Flags;
+    }
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern IntPtr MonitorFromWindow(IntPtr window, uint flags);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    static extern bool GetMonitorInfoW(IntPtr monitor, ref MonitorInfo info);
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    internal static extern uint GetDoubleClickTime();
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
     void FitMonitor()
@@ -90,8 +114,11 @@ public sealed partial class MainWindow : Window
         var hwnd = new System.Windows.Interop.WindowInteropHelper(this).Handle;
         if (hwnd == IntPtr.Zero || !GetWindowRect(hwnd, out var r))
             return;
-        var area = Forms.Screen.FromHandle(hwnd).WorkingArea;
-        int width = Math.Min(area.Width, r.Right - r.Left), height = Math.Min(area.Height, r.Bottom - r.Top);
+        var monitor = new MonitorInfo { Size = (uint)System.Runtime.InteropServices.Marshal.SizeOf<MonitorInfo>() };
+        if (!GetMonitorInfoW(MonitorFromWindow(hwnd, 2 /* nearest */), ref monitor))
+            return;
+        var area = monitor.Work;
+        int width = Math.Min(area.Right - area.Left, r.Right - r.Left), height = Math.Min(area.Bottom - area.Top, r.Bottom - r.Top);
         if (width <= 0 || height <= 0)
             return;
         int left = Math.Clamp(r.Left, area.Left, area.Right - width), top = Math.Clamp(r.Top, area.Top, area.Bottom - height);

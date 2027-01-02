@@ -14,11 +14,13 @@
 
 Choose **Add account** and sign in with Microsoft or Google in your browser.
 
-Your mail and calendar sync automatically when you grant access.
+Your mail and calendar sync automatically once you grant access.
 
-Search downloaded messages offline, plan your week and switch between English and Arabic.
+Read and search six months of email offline, then scroll for older messages when you’re online.
+Switch between English and Arabic anytime.
 
-New versions download in the background and install when you close LockedIn.
+Automatic updates are on by default.
+You can check for updates anytime in **Settings → Info**.
 
 <p align="center">
   <a href="docs/week.png"><img src="docs/week.png" width="49%" alt="A week of meetings and personal events in LockedIn"></a>

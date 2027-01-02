@@ -25,6 +25,14 @@ public sealed partial class MainWindow
     internal readonly InboxRows rows = [];
     Border folderHost = null!, listHost = null!, listHeader = null!, readerHost = null!, emptyList = null!;
     Button nextPage = null!;
+    ScrollViewer? mailScroller;
+    bool refreshAtTop;
+    readonly HashSet<long> shownIds = [];
+    CancellationTokenSource? olderRequest;
+    MailQuery? pendingOlder;
+    List<Account> olderAccounts = [];
+    internal Func<Account, string, long, CancellationToken, Task<SyncResult?>>? HistoryReader { get; init; }
+    bool CanBrowseHistory => !prefs.Offline && (!TestMode || HistoryReader != null);
     internal ScrollViewer? folderScroll;
     int listGeneration, readerGeneration;
     readonly DispatcherTimer autoRead = new();
@@ -33,6 +41,9 @@ public sealed partial class MainWindow
     Point? dragStart;
     internal Task CurrentQuery { get; private set; } = Task.CompletedTask;
     internal Task CurrentReading { get; private set; } = Task.CompletedTask;
+    sealed record MailPage(List<Letter> Rows, List<Account> OlderAccounts);
+    (MailQuery Query, Task<MailPage> Result)? openingPage;
+    int folderGeneration;
 
     void BuildMail()
     {
@@ -125,6 +136,7 @@ public sealed partial class MainWindow
     {
         if (folderHost == null || !ShowMailFolders)
             return;
+        ++folderGeneration;
         snapshot ??= ReadFolders(FolderAccounts());
         if (!force && folderLayout is { } previous && folderHost.Child != null &&
             previous.Folders.Keys.SequenceEqual(snapshot.Folders.Keys) &&
@@ -337,6 +349,11 @@ public sealed partial class MainWindow
         StopReading();
         expanded = null;
         moreAvailable = false;
+        olderRequest?.Cancel();
+        olderRequest = null;
+        pendingOlder = null;
+        olderAccounts = [];
+        refreshAtTop = false;
         ++listGeneration;
         // Keep the same virtualizing panel and its realized row containers when
         // switching folders, search or tabs. A layout change owns a new listHost.
@@ -409,6 +426,16 @@ public sealed partial class MainWindow
             Margin = new Thickness(1, 0, 1, 2)
         }.Named(L("Message list", "قائمة الرسائل"));
         messages.ItemContainerStyle = (Style)FindResource("InboxItem");
+        mailScroller = null;
+        messages.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(MailScrolled));
+        messages.PreviewMouseWheel += (_, e) =>
+        {
+            // A short folder (or a second wheel turn at the bottom) cannot
+            // raise ScrollChanged because the offset is already at its limit.
+            if (e.Delta < 0 && messages.IsEnabled &&
+                (mailScroller == null || mailScroller.ScrollableHeight - mailScroller.VerticalOffset < 1))
+                RequestMoreMail();
+        };
         VirtualizingPanel.SetCacheLength(messages, new VirtualizationCacheLength(0.25, 0.5));
         VirtualizingPanel.SetCacheLengthUnit(messages, VirtualizationCacheLengthUnit.Page);
         messages.IsEnabled = false;
@@ -453,7 +480,7 @@ public sealed partial class MainWindow
         };
         messages.Pos(p, 0, 1);
         emptyList = new Border().Pos(p, 0, 1);
-        nextPage = Btn(L("Load more", "تحميل المزيد"), () => Reload(null, true), Down).Space(6, 3, 6, 5).Pos(p, 0, 2);
+        nextPage = Btn(L("Load more", "تحميل المزيد"), RequestMoreMail, Down).Space(6, 3, 6, 5).Pos(p, 0, 2);
         nextPage.Visibility = Visibility.Collapsed;
         matchAll = Btn(L("Select all matching messages", "تحديد كل الرسائل المطابقة"),
             () => _ = Dialogs.GuardAsync(this, SelectMatching), CheckMark, false, "AccentText").Space(6, 3, 6, 5).Pos(p, 0, 2);
@@ -485,24 +512,161 @@ public sealed partial class MainWindow
         _ => L("Subject", "الموضوع")
     }, () => { sort = s; Reload(); }, check: sort == s)).Cast<Control>().ToArray();
 
+    void MailScrolled(object sender, ScrollChangedEventArgs e)
+    {
+        if (sender != messages || e.OriginalSource is not ScrollViewer scroller || page != Page.Mail) return;
+        mailScroller = scroller;
+        if (!messages.IsEnabled || closing || applyingSelection || changing || expanded != null || SelectedCount > 1)
+            return;
+        if (refreshAtTop && e.VerticalOffset < 2 && e.VerticalChange < 0 && CurrentQuery.IsCompleted)
+        {
+            refreshAtTop = false;
+            Reload(Selected?.Id);
+            return;
+        }
+        if (e.VerticalChange > 0 && e.VerticalOffset > 0 && e.ViewportHeight > 0 &&
+            e.ExtentHeight - e.ViewportHeight - e.VerticalOffset < Math.Clamp(e.ViewportHeight * 1.3, 420, 1800))
+            RequestMoreMail();
+    }
+    void RequestMoreMail()
+    {
+        if (!nextPage.IsEnabled || !messages.IsEnabled || changing || closing ||
+            applyingSelection || expanded != null || SelectedCount > 1 || page != Page.Mail) return;
+        if (moreAvailable) { Reload(more: true); return; }
+        if (olderAccounts.Count == 0 || !CanBrowseHistory || olderRequest != null) return;
+        if (running)
+        {
+            pendingOlder = ActiveQuery();
+            PageButton(true);
+            return;
+        }
+        CurrentQuery = FetchOlderAsync();
+    }
+    void PageButton(bool busy = false)
+    {
+        string title = busy ? L("Loading older mail…", "جارٍ تحميل البريد الأقدم…") :
+            moreAvailable ? L("Load more", "تحميل المزيد") : L("Load older mail", "تحميل البريد الأقدم");
+        if (System.Windows.Automation.AutomationProperties.GetName(nextPage) != title)
+        {
+            nextPage.Named(title);
+            nextPage.Content = H(Icon(Down, 15).Space(0, 0, 7, 0), Txt(title, 13));
+        }
+        nextPage.IsEnabled = !busy;
+    }
+    async Task FetchOlderAsync()
+    {
+        var query = ActiveQuery();
+        long before = rows.Count == 0 ? Now + 1 : rows[^1].Date.ToUnixTimeSeconds() + 1;
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(network.Token, lifetime.Token);
+        olderRequest = request;
+        var token = request.Token;
+        var plan = prefs.Copy();
+        PageButton(true);
+        try
+        {
+            using var concurrency = new SemaphoreSlim(2, 2);
+            // A server page can consist entirely of already-cached mail or
+            // messages for the other Inbox tab. Look ahead a little in that
+            // case, but never loop indefinitely on a stale server cursor.
+            int visible = rows.Count;
+            for (int pageNumber = 0; pageNumber < 3 && olderAccounts.Count > 0; pageNumber++)
+            {
+                var results = await Task.WhenAll(olderAccounts.Select(a => Task.Run(async () =>
+                {
+                    await concurrency.WaitAsync(token);
+                    try
+                    {
+                        return HistoryReader is { } read
+                            ? await read(a, query.Folder, before, token)
+                            : await syncer.Run(a, plan, true, false, token, olderFolder: query.Folder, before: before);
+                    }
+                    finally { concurrency.Release(); }
+                }, token)));
+                if (closing || token.IsCancellationRequested || page != Page.Mail || query != ActiveQuery() ||
+                    applyingSelection || SelectedCount > 1) return;
+                bool failed = results.Any(r => r?.Problems.Length > 0);
+                if (failed) Toast(L("Couldn’t load some older messages. Try again later.", "تعذّر تحميل بعض الرسائل الأقدم. حاول لاحقًا."));
+                await LoadList(null, rows.Count > 0);
+                if (closing || token.IsCancellationRequested || page != Page.Mail || query != ActiveQuery() ||
+                    applyingSelection || SelectedCount > 1 || failed || results.All(r => r == null) ||
+                    moreAvailable || rows.Count > visible) return;
+            }
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!closing && !token.IsCancellationRequested) Toast(Problems.Describe(ex));
+        }
+        finally
+        {
+            if (olderRequest == request)
+            {
+                olderRequest = null;
+                if (!closing && query == ActiveQuery()) PageButton();
+            }
+        }
+    }
+    void RefreshReceivedMail()
+    {
+        if (page != Page.Mail || applyingSelection || SelectedCount > 1 || closing) return;
+        if (mailScroller is { } view && view.VerticalOffset > Math.Max(1, view.ViewportHeight))
+        {
+            refreshAtTop = true;
+            if (!moreAvailable && CurrentQuery.IsCompleted && rows.Count > 0) Reload(more: true);
+            return;
+        }
+        Reload(Selected?.Id);
+    }
     internal void Reload(long? select = null, bool more = false)
     {
         if (page != Page.Mail || messages == null || lifetime.IsCancellationRequested)
             return;
         CurrentQuery = LoadList(select, more);
     }
+    Task<MailPage> ReadPage(MailQuery query, Letter? after)
+    {
+        int generation = listGeneration;
+        var token = lifetime.Token;
+        var candidates = CanBrowseHistory && query.Search == "" &&
+            query.Sort == Sort.Newest && query.Filter == Filter.All
+            ? accounts.Where(a => query.Account == Ids.All || a.Id == query.Account).ToArray() : [];
+        return Task.Run(() =>
+        {
+            const int maxQuery = 2000;
+            var list = vault.List(query, after);
+            // A refresh may need to retain more than a single SQL page.
+            // Only reread rows the user already loaded, in bounded queries.
+            while (list.Count >= maxQuery && list.Count < query.Limit)
+            {
+                if (generation != Volatile.Read(ref listGeneration)) break;
+                token.ThrowIfCancellationRequested();
+                int count = Math.Min(maxQuery, query.Limit - list.Count);
+                var next = vault.List(query with { Limit = count }, list[^1]);
+                list.AddRange(next);
+                if (next.Count < count) break;
+            }
+            var older = list.Count >= query.Limit ? [] : candidates.Where(a => MailCache.CanExtend(vault, a, query.Folder)).ToList();
+            return new MailPage(list, older);
+        }, token);
+    }
     async Task LoadList(long? select, bool more)
     {
         int generation = ++listGeneration;
         int revision = selectionRevision;
-        var q = ActiveQuery(more ? rows.Count : 0);
-        int limit = !more && select.HasValue ? Math.Clamp(rows.Count, 150, 1999) : 150;
+        var q = ActiveQuery();
+        var after = more && rows.Count > 0 ? rows[^1] : null;
+        int limit = !more && select.HasValue ? Math.Max(rows.Count, 150) : 150;
+        if (!more && select.HasValue && Selected?.Id == select && messages.SelectedIndex >= limit - 10)
+            limit += 10; // Small headroom for mail arriving above the selected tail.
         q = q with { Limit = limit + 1 };
         nextPage.IsEnabled = false;
         try
         {
             var ids = !more && ShowMailFolders ? FolderAccounts() : null;
-            var (records, snapshot) = await Task.Run(() => (vault.List(q), ids == null ? null : ReadFolders(ids)), lifetime.Token);
+            var initial = openingPage;
+            openingPage = null;
+            var (records, remote) = await (initial is { } first && first.Query == q && after == null
+                ? first.Result : ReadPage(q, after));
             if (generation != listGeneration || page != Page.Mail || lifetime.IsCancellationRequested)
                 return;
             // A user may have moved to another message while sync was reading
@@ -512,7 +676,7 @@ public sealed partial class MainWindow
                 if (SelectedCount > 1)
                 {
                     nextPage.IsEnabled = true;
-                    if (snapshot != null) DrawFolders(snapshot: snapshot);
+                    if (ids != null) await UpdateFoldersAsync(ids, generation);
                     return;
                 }
                 select = Selected?.Id;
@@ -528,13 +692,19 @@ public sealed partial class MainWindow
                 (same || records.FindIndex(0, count, m => m.Id == open.Id && m == (open with { Read = m.Read })) >= 0);
             if (more)
             {
-                for (int i = 0; i < count; i++) rows.Add(records[i]);
+                for (int i = 0; i < count; i++)
+                    if (shownIds.Add(records[i].Id)) rows.Add(records[i]);
             }
             else if (!same)
+            {
+                shownIds.Clear();
+                for (int i = 0; i < count; i++) shownIds.Add(records[i].Id);
                 rows.Replace(records, count);
+            }
             messages.IsEnabled = true;
             moreAvailable = records.Count > limit;
-            nextPage.IsEnabled = true;
+            olderAccounts = remote;
+            PageButton(pendingOlder != null || olderRequest != null);
             emptyList.ShowIf(rows.Count == 0);
             if (rows.Count == 0)
                 emptyList.Child = BlankList();
@@ -547,10 +717,10 @@ public sealed partial class MainWindow
             changing = false;
             if (!more && !keepReader)
                 OnSelection();
-            if (!more && snapshot != null)
-                DrawFolders(snapshot: snapshot);
             UpdateSelectionControl();
             UpdateActions();
+            // Paint the inbox before counting unread mail or building folders.
+            if (ids != null) await UpdateFoldersAsync(ids, generation);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
@@ -560,6 +730,7 @@ public sealed partial class MainWindow
                 if (!messages.IsEnabled)
                 {
                     rows.Clear();
+                    shownIds.Clear();
                     messages.IsEnabled = true;
                     UpdateSelectionControl();
                 }
@@ -567,6 +738,20 @@ public sealed partial class MainWindow
                 if (!lifetime.IsCancellationRequested)
                     Toast(Problems.Describe(ex));
             }
+        }
+    }
+    async Task UpdateFoldersAsync(string[] ids, int generation)
+    {
+        var revision = ++folderGeneration;
+        try
+        {
+            var snapshot = await Task.Run(() => ReadFolders(ids), lifetime.Token);
+            if (revision == folderGeneration && generation == listGeneration && !closing && page == Page.Mail)
+                DrawFolders(snapshot: snapshot);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            if (!closing && !lifetime.IsCancellationRequested && revision == folderGeneration) Toast(Problems.Describe(ex));
         }
     }
     void SelectionChanged(object sender, SelectionChangedEventArgs e)

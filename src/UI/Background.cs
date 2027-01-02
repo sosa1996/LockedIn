@@ -10,10 +10,11 @@ public sealed partial class MainWindow
     readonly DispatcherTimer heartbeat = new(DispatcherPriority.Background) { Interval = TimeSpan.FromSeconds(3) };
     readonly DispatcherTimer flushDelay = new(DispatcherPriority.Background) { Interval = TimeSpan.FromMilliseconds(700) };
     CancellationTokenSource network = new();
-    Forms.NotifyIcon? tray;
-    System.Drawing.Icon? trayIcon;
+    WindowsTray? tray;
     long nextFull, nextWake, nextUpdate;
-    bool running, queued, backfill;
+    bool running, queued;
+    readonly HashSet<string> backfill = [];
+    int reportingMail;
     bool closing;
     readonly List<string> activity = [];
     DateTime lastDay = DateTime.Today;
@@ -144,12 +145,7 @@ public sealed partial class MainWindow
         foreach (var t in new[] { heartbeat, flushDelay, autoRead, searchDelay, resizeDelay, toastTimer })
             t.Stop();
         suggestions.IsOpen = false;
-        if (tray != null)
-        {
-            tray.Visible = false;
-            tray.Dispose();
-            trayIcon?.Dispose();
-        }
+        tray?.Dispose();
     }
     partial void BeforeClose(CancelEventArgs e)
     {
@@ -187,6 +183,7 @@ public sealed partial class MainWindow
     }
     partial void NetworkChanged()
     {
+        pendingOlder = null;
         if (string.IsNullOrEmpty(prefs.UpdateFolder))
         {
             if (prefs.Offline && readyUpdate == null) CancelUpdate();
@@ -226,18 +223,18 @@ public sealed partial class MainWindow
             }
             if (!TestMode && Now >= nextUpdate)
             {
-                _ = CheckPackageAsync(null, prefs.UpdateFolder);
+                _ = CheckPackageAsync(prefs.UpdateFolder, UpdateAction.Automatic);
             }
-            if (prefs.Offline || accounts.Count == 0 || running)
+            if (prefs.Offline || accounts.Count == 0 || running || olderRequest != null)
                 return;
-            if (Now >= nextFull || backfill && Now >= nextFill)
+            if (Now >= nextFull)
             {
                 _ = RunSync(true, false);
             }
+            else if (!queued && backfill.Count > 0 && Now >= nextFill)
+                _ = RunSync(true, false, continuing: true);
             else if (queued || vault.HasDue())
-            {
                 _ = RunSync(false, false);
-            }
         }
         catch (Exception ex) when (ex is not OutOfMemoryException) { Toast(Problems.Describe(ex)); }
     }
@@ -271,31 +268,50 @@ public sealed partial class MainWindow
         }
         _ = RunSync(true, true);
     }
-    async Task RunSync(bool pull, bool manual)
+    void ReportMail()
+    {
+        if (Interlocked.Exchange(ref reportingMail, 1) != 0) return;
+        Dispatcher.InvokeAsync(() =>
+        {
+            Interlocked.Exchange(ref reportingMail, 0);
+            if (running && !closing && !prefs.Offline && CurrentQuery.IsCompleted && olderRequest == null)
+                RefreshReceivedMail();
+        }, DispatcherPriority.Background);
+    }
+    async Task RunSync(bool pull, bool manual, bool continuing = false)
     {
         if (running || closing || prefs.Offline || TestMode)
             return;
+        if (olderRequest != null)
+        {
+            if (pull) nextFull = Now;
+            else queued = true;
+            return;
+        }
         var ct = network.Token;
         running = true;
         queued = false;
         try
         {
-            if (pull)
+            if (pull && !continuing)
             {
                 nextFull = Now + Math.Clamp(prefs.Interval, 1, 120) * 60L;
-                backfill = false;
                 if (manual)
                     Toast(L("Syncing mail…", "جارٍ مزامنة البريد…"));
             }
             var plan = prefs.Copy();
-            var senders = accounts.Where(a => a.Enabled && (pull || vault.Due(a.Id).Count > 0 || vault.PendingFor(a.Id).Count > 0)).ToList();
+            // Continuing an unfinished mailbox should never reset the regular
+            // refresh clock or make every other account contact its server.
+            var senders = pull ? MailCache.SyncTargets(accounts, continuing ? backfill : null)
+                : accounts.Where(a => a.Enabled && (vault.Due(a.Id).Count > 0 || vault.PendingFor(a.Id).Count > 0)).ToList();
+            if (pull) backfill.Clear();
             using var concurrency = new SemaphoreSlim(3, 3);
             var work = senders.Select(a => Task.Run(async () =>
             {
                 await concurrency.WaitAsync(ct);
                 try
                 {
-                    return await syncer.Run(a, plan, pull, manual, ct);
+                    return await syncer.Run(a, plan, pull, manual, ct, pull ? ReportMail : null);
                 }
                 finally { concurrency.Release(); }
             }, ct)).ToList();
@@ -310,16 +326,16 @@ public sealed partial class MainWindow
                 issues += r.Problems.Length;
                 if (pull && r.More)
                 {
-                    backfill = true;
-                    nextFill = Now + 20;
+                    backfill.Add(r.Account);
+                    nextFill = Now + 6;
                 }
             }
             if (page == Page.Mail && !applyingSelection && SelectedCount <= 1)
             {
                 if (changes > 0 || vault.HasDue() || issues > 0 || manual)
-                    Reload(Selected?.Id);
-                else if (pull)
-                    DrawFolders();
+                    RefreshReceivedMail();
+                else if (pull && ShowMailFolders)
+                    await UpdateFoldersAsync(FolderAccounts(), listGeneration);
             }
             else if (page == Page.Calendar && pull)
                 DrawPage();
@@ -334,24 +350,37 @@ public sealed partial class MainWindow
         }
         catch (OperationCanceledException) { }
         catch (Exception ex) when (ex is not OutOfMemoryException) { if (!closing) Toast(Problems.Describe(ex)); }
-        finally { running = false; }
+        finally
+        {
+            running = false;
+            if (pendingOlder is { } request)
+            {
+                pendingOlder = null;
+                if (!closing && !prefs.Offline && page == Page.Mail && request == ActiveQuery())
+                {
+                    var refresh = CurrentQuery;
+                    await refresh;
+                    if (!closing && !prefs.Offline && request == ActiveQuery())
+                    {
+                        PageButton();
+                        RequestMoreMail();
+                    }
+                }
+            }
+        }
     }
     void EnsureTray()
     {
         if (tray != null || TestMode)
             return;
-        using var resource = Application.GetResourceStream(new Uri("pack://application:,,,/LockedIn;component/Assets/LockedIn.ico")).Stream;
-        trayIcon = new System.Drawing.Icon(resource, 32, 32);
-        tray = new Forms.NotifyIcon { Icon = trayIcon, Text = AppTitle };
-        var menu = new Forms.ContextMenuStrip();
-        menu.Items.Add(L("Open LockedIn", "فتح LockedIn"), null, (_, _) => ShowFromTray());
-        menu.Items.Add(NewMailText, null, (_, _) => { ShowFromTray(); Compose(); });
-        menu.Items.Add(L("Sync", "مزامنة"), null, (_, _) => SyncNow());
-        menu.Items.Add(L("Exit", "خروج"), null, (_, _) => { ShowFromTray(); Close(); });
-        tray.ContextMenuStrip = menu;
-        tray.MouseClick += (_, e) => { if (e.Button == Forms.MouseButtons.Left) ShowFromTray(); };
-        tray.BalloonTipClicked += (_, _) => ShowFromTray();
-        tray.BalloonTipClosed += (_, _) => { if (IsVisible && tray != null) tray.Visible = false; };
+        tray = new WindowsTray(this, AppTitle, ShowFromTray,
+            () => { if (IsVisible && tray != null) tray.Visible = false; },
+            [
+                (L("Open LockedIn", "فتح LockedIn"), ShowFromTray),
+                (NewMailText, () => { ShowFromTray(); Compose(); }),
+                (L("Sync", "مزامنة"), () => SyncNow()),
+                (L("Exit", "خروج"), () => { ShowFromTray(); Close(); })
+            ]);
     }
     partial void MinimizeToTray()
     {
@@ -359,7 +388,7 @@ public sealed partial class MainWindow
         if (tray == null)
             return;
         tray.Visible = true;
-        Hide();
+        if (tray.Visible) Hide();
     }
     void ShowFromTray()
     {
@@ -381,11 +410,7 @@ public sealed partial class MainWindow
         else
         {
             EnsureTray();
-            if (tray != null)
-            {
-                tray.Visible = true;
-                tray.ShowBalloonTip(4500, title, body, Forms.ToolTipIcon.None);
-            }
+            tray?.ShowBalloonTip(title, body);
         }
         if (prefs.Sounds)
             System.Media.SystemSounds.Asterisk.Play();

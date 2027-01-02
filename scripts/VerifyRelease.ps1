@@ -82,7 +82,7 @@ function Test-LockedInArchive([string]$Name, [string[]]$Paths) {
     } finally { $zip.Dispose() }
 }
 Test-LockedInArchive 'LockedIn-source.zip' $files
-$portable = @('LockedIn.exe','README.md') + @($files | Where-Object { $_ -like 'docs/*' })
+$portable = @('LockedIn.exe')
 if ($signed) { $portable = @('lockedin-update.json') + $portable }
 Test-LockedInArchive 'LockedIn-win-x64.zip' $portable
 

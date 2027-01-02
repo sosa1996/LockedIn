@@ -23,6 +23,13 @@ Trouble signing in?
 
 Reading and selecting mail
 
+LockedIn saves six months of Microsoft, Gmail and IMAP mail on this PC for offline reading and search.
+Scroll down in a folder sorted by newest to load older mail while online.
+Previously downloaded mail stays available.
+
+Automatic updates are on by default.
+Open Settings > Info to check now or change that setting.
+
 An active preview marks mail read immediately by default. You can choose a delay or manual marking in Settings > Mail > Layout > Mark as read. If you previously used two seconds, select that delay again after upgrading. Press Ctrl+U to keep a message unread.
 
 Click a sender’s name, initials or email address, or click a recipient on the To or Cc line. You can also put the cursor on an address and press Enter. The contact card shows recent messages from that address in this mailbox. Select Messages for more, or With files for messages with attachments. Opening a message in a separate window keeps your place in the Inbox. Press Esc to close the card.

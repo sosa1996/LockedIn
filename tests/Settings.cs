@@ -22,6 +22,7 @@ internal static partial class Program
     }
     static partial void FurtherWindows(MainWindow main)
     {
+        UpdatePanelTests();
         using var rsa = RSA.Create(2048);
         string digest = Convert.ToHexString(SHA256.HashData("fixture"u8));
         var signature = rsa.SignData(Encoding.UTF8.GetBytes("LockedIn/releases/win-x64\n1.2.3\n" + digest + "\n"), HashAlgorithmName.SHA256, RSASignaturePadding.Pss);
@@ -45,16 +46,16 @@ internal static partial class Program
             Pump();
             dlg.UpdateLayout();
             Pump();
-            if (title is "accounts" or "appearance" or "layout" or "storage" or "rules" or "startup")
+            if (title is "accounts" or "appearance" or "layout" or "storage" or "rules" or "startup" or "info")
                 Capture((FrameworkElement)dlg.Content, "settings-" + title);
             Check(Controls<TextBlock>(dlg).Count() > 10 && Controls<Button>(dlg).Any(b => AutomationProperties.GetName(b) == "Save"), "settings view " + title);
         }
-        dlg.ShowSection("startup");
+        dlg.ShowSection("info");
         Pump();
         Check(main.prefs.Offline && !Named<Button>(dlg, "Check for updates").IsEnabled,
             "online update action stays disabled in an offline profile");
         main.prefs.Offline = dlg.edit.Offline = false;
-        dlg.ShowSection("startup");
+        dlg.ShowSection("info");
         Pump();
         var updater = Named<CheckBox>(dlg, "Update LockedIn automatically");
         Check(updater.IsChecked == DesktopIntegration.PublicBuild && dlg.edit.UpdateFolder == "" &&
@@ -71,7 +72,7 @@ internal static partial class Program
         Check(!Named<Button>(dlg, "Check for updates").IsEnabled,
             "an empty local folder cannot fall back to a network check");
         dlg.ShowSection("privacy");
-        dlg.ShowSection("startup");
+        dlg.ShowSection("info");
         Pump();
         var folderSwitch = Named<CheckBox>(dlg, "Use a local update folder");
         Check(folderSwitch.IsChecked == true && !Named<Button>(dlg, "Check for updates").IsEnabled,
@@ -125,7 +126,7 @@ internal static partial class Program
         var rtl = Invisible(new MainWindow.SettingsDialog(main, main, "appearance"));
         Pump();
         Capture((FrameworkElement)rtl.Content, "settings-rtl");
-        rtl.ShowSection("startup");
+        rtl.ShowSection("info");
         Pump();
         Check(Named<Button>(rtl, "التحقق من التحديثات").IsEnabled, "the Arabic update panel is accessible");
         Capture((FrameworkElement)rtl.Content, "settings-updates-rtl");

@@ -33,18 +33,19 @@ if ($LASTEXITCODE -ne 0) { throw 'Uninstaller compilation failed.' }
 $manifest = Join-Path $intermediate 'LockedIn.install'
 $hashes = [string[]]@('LockedIn per-user x64 v2',$version,(Get-FileHash -LiteralPath $app -Algorithm SHA256).Hash,(Get-FileHash -LiteralPath $remove -Algorithm SHA256).Hash)
 [IO.File]::WriteAllLines($manifest,$hashes,[Text.Encoding]::ASCII)
-$payload = Join-Path $intermediate 'LockedIn.exe.gz'
+$payload = Join-Path $intermediate 'LockedIn.exe.lzms'
 if (Test-Path -LiteralPath $payload) {
     if ((Get-Item -LiteralPath $payload).Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {throw 'Unexpected installer payload link.'}
 }
+if (-not [Environment]::Is64BitProcess) { throw 'Run the build in 64-bit PowerShell.' }
+Add-Type -Path "$root\installer\Payload.cs" -CompilerOptions '/define:PACK'
 $inputStream = [IO.File]::OpenRead($app)
 try {
     $sink = [IO.File]::Create($payload)
     try {
-        $gzip = [IO.Compression.GZipStream]::new($sink,[IO.Compression.CompressionLevel]::Optimal,$true)
-        try { $inputStream.CopyTo($gzip) } finally { $gzip.Dispose() }
+        [LockedInSetup.Payload]::Pack($inputStream,$sink)
     } finally { $sink.Dispose() }
 } finally { $inputStream.Dispose() }
-& $csc @compilerArgs "/out:$setup" "/resource:$payload,LockedIn.exe.gz" "/resource:$remove,Uninstall.exe" "/resource:$manifest,LockedIn.install" $attrs "$root\installer\Product.cs" "$root\installer\Setup.cs"
+& $csc @compilerArgs "/out:$setup" "/resource:$payload,LockedIn.exe.lzms" "/resource:$remove,Uninstall.exe" "/resource:$manifest,LockedIn.install" $attrs "$root\installer\Product.cs" "$root\installer\Setup.cs" "$root\installer\Payload.cs"
 if ($LASTEXITCODE -ne 0) { throw 'Setup compilation failed.' }
 Write-Host "Built $setup"

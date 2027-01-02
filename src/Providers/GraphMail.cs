@@ -70,13 +70,84 @@ public sealed class GraphMail(SyncBatch sync, ApiClient api) : IMailTransport
         }
         Db.Cursor(Id, "graph:folders", Now.ToString(CultureInfo.InvariantCulture));
     }
+    const string fields = "id,conversationId,receivedDateTime,isRead,flag,inferenceClassification";
+    async Task<int> ReceiveChanges(string folder, IEnumerable<JsonElement> changes, CancellationToken ct)
+    {
+        int fetched = 0;
+        foreach (var change in changes)
+        {
+            await sync.CheckOutbox(this, ct);
+            string id = change.Str("id");
+            if (id.Length == 0)
+                continue;
+            if (change.TryGetProperty("@removed", out _))
+            {
+                Db.RemoteGone(Id, "", id, folder);
+                sync.Changes++;
+                continue;
+            }
+            var cached = Db.Existing(Id, "", id);
+            if (cached != null)
+                Db.Run("DELETE FROM rescanning WHERE letter=@0", cached.Id);
+            bool read = change.TryGetProperty("isRead", out _) ? change.Bool("isRead") : cached?.Read ?? false;
+            var status = change.Obj("flag").Str("flagStatus");
+            bool flag = status == "" ? cached?.Flag ?? false : status == "flagged";
+            if (cached != null && sync.Known(folder, "", id, read, flag, cached))
+                continue;
+            // Keep the unfiltered delta cursor so large folders and old
+            // moves/deletions remain accurate. Skip only uncached old MIME.
+            bool dated = DateTimeOffset.TryParse(change.Str("receivedDateTime"), CultureInfo.InvariantCulture,
+                DateTimeStyles.AssumeUniversal, out var received);
+            if (sync.OlderFolder == null && dated && received.ToUnixTimeSeconds() < sync.RecentSince)
+                continue;
+            try
+            {
+                byte[] raw = await api.Request(Root + "messages/" + Escape(id) + "/$value", ct, max: FileSafety.MaxMessage);
+                sync.Receive(raw, folder, "", id, read, flag, change.Str("inferenceClassification") == "other",
+                    change.Str("conversationId"), dated ? received : null);
+                fetched++;
+            }
+            catch (ProviderFailure ex) when (ex.Status == HttpStatusCode.NotFound) { }
+            catch (Exception ex) when (ex is FormatException or UserProblem) { sync.Problem(ex); }
+        }
+        return fetched;
+    }
+
+    async Task Older(string folder, CancellationToken ct)
+    {
+        var page = sync.OlderPage;
+        if (page.Done) return;
+        string key = Key(folder);
+        if (key == "") return;
+        string before = DateTimeOffset.FromUnixTimeSeconds(page.Before).UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
+        string url = page.Next != "" ? page.Next : Root + "mailFolders/" + Escape(key) + "/messages?$select=" + fields +
+            "&$orderby=receivedDateTime%20desc&$filter=receivedDateTime%20lt%20" + Escape(before) +
+            "&$top=" + Math.Min(sync.Limit, 100);
+        JsonElement list;
+        try { list = await api.Json(url, ct); }
+        catch (ProviderFailure ex) when (page.Next != "" && ex.Status is HttpStatusCode.BadRequest or HttpStatusCode.Gone)
+        {
+            sync.OlderCursor(page with { Next = "" });
+            throw;
+        }
+        if (list.Obj("value").ValueKind != JsonValueKind.Array) throw new FormatException();
+        await ReceiveChanges(folder, list.Arr("value"), ct);
+        string next = list.Str("@odata.nextLink");
+        ct.ThrowIfCancellationRequested();
+        sync.OlderCursor(page with { Next = next, Done = next == "" });
+    }
+
     public async Task Pull(CancellationToken ct)
     {
+        if (sync.OlderFolder is { } folder)
+        {
+            await Older(folder, ct);
+            return;
+        }
         await Discover(ct);
         var folders = Db.FolderList(Id).Where(f => !f.LocalOnly && f.Remote.Length > 0).OrderBy(f => f.Name == Folders.Inbox ? 0 : f.Name == Folders.Sent ? 1 : 2).ToList();
         if (folders.Count == 0)
             folders.Add(new(Id, Folders.Inbox, "inbox"));
-        const string fields = "id,conversationId,receivedDateTime,isRead,flag,inferenceClassification";
         int fetched = 0;
         foreach (var f in folders)
         {
@@ -119,35 +190,7 @@ public sealed class GraphMail(SyncBatch sync, ApiClient api) : IMailTransport
                 changes.AddRange(top.Arr("value"));
                 Db.Cursor(Id, "graph:recent", Now.ToString(CultureInfo.InvariantCulture));
             }
-            foreach (var change in changes)
-            {
-                await sync.CheckOutbox(this, ct);
-                string id = change.Str("id");
-                if (id.Length == 0)
-                    continue;
-                if (change.TryGetProperty("@removed", out _))
-                {
-                    Db.RemoteGone(Id, "", id, f.Name);
-                    sync.Changes++;
-                    continue;
-                }
-                var cached = Db.Existing(Id, "", id);
-                if (cached != null)
-                    Db.Run("DELETE FROM rescanning WHERE letter=@0", cached.Id);
-                bool read = change.TryGetProperty("isRead", out _) ? change.Bool("isRead") : cached?.Read ?? false;
-                var status = change.Obj("flag").Str("flagStatus");
-                bool flag = status == "" ? cached?.Flag ?? false : status == "flagged";
-                if (cached != null && sync.Known(f.Name, "", id, read, flag))
-                    continue;
-                try
-                {
-                    byte[] raw = await api.Request(Root + "messages/" + Escape(id) + "/$value", ct, max: FileSafety.MaxMessage);
-                    sync.Receive(raw, f.Name, "", id, read, flag, change.Str("inferenceClassification") == "other", change.Str("conversationId"));
-                    fetched++;
-                }
-                catch (ProviderFailure ex) when (ex.Status == HttpStatusCode.NotFound) { }
-                catch (Exception ex) when (ex is FormatException or UserProblem) { sync.Problem(ex); }
-            }
+            fetched += await ReceiveChanges(f.Name, changes, ct);
             string next = delta.Str("@odata.nextLink");
             bool more = next.Length > 0;
             if (more)

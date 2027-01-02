@@ -39,7 +39,48 @@ public sealed partial class Vault
         VALUES({string.Join(",", Enumerable.Range(0, 24).Select(i => "@" + i))})
         ON CONFLICT(id) DO UPDATE SET {string.Join(",", Columns.Split(',').Skip(1).Select(c => c + "=excluded." + c))} RETURNING id
         """;
-    public long Store(Letter m, string text, byte[]? raw, Composition? edit = null)
+    internal readonly record struct CachedMime(byte[]? Bytes, int OriginalSize = 0)
+    {
+        // Use a bounded scratch buffer. Larger media that cannot fit stays
+        // unchanged. No decompressed copy is needed to display a list row.
+        internal static CachedMime Pack(byte[] raw)
+        {
+            if (raw.Length is < 1024 or > FileSafety.MaxMessage) return new(raw);
+            int capacity = Math.Min(4 * 1024 * 1024, raw.Length - raw.Length / 8);
+            // Keep common newsletter buffers reusable, but don't strand a
+            // multi-megabyte attachment buffer in each sync worker's pool.
+            bool pooled = capacity <= 128 * 1024;
+            var buffer = pooled ? System.Buffers.ArrayPool<byte>.Shared.Rent(capacity) :
+                GC.AllocateUninitializedArray<byte>(capacity);
+            try
+            {
+                if (System.IO.Compression.BrotliEncoder.TryCompress(raw, buffer.AsSpan(0, capacity),
+                    out int written, quality: 1, window: 20))
+                    return new(buffer.AsSpan(0, written).ToArray(), raw.Length);
+                return new(raw);
+            }
+            finally
+            {
+                if (pooled) System.Buffers.ArrayPool<byte>.Shared.Return(buffer, clearArray: true);
+                else System.Security.Cryptography.CryptographicOperations.ZeroMemory(buffer);
+            }
+        }
+        internal byte[]? Unpack()
+        {
+            if (OriginalSize == 0) return Bytes;
+            if (Bytes == null || OriginalSize is < 1 or > FileSafety.MaxMessage || Bytes.Length >= OriginalSize)
+                throw new InvalidDataException();
+            var raw = GC.AllocateUninitializedArray<byte>(OriginalSize);
+            if (!System.IO.Compression.BrotliDecoder.TryDecompress(Bytes, raw, out int length) || length != OriginalSize)
+                throw new InvalidDataException();
+            return raw;
+        }
+    }
+    public long Store(Letter m, string text, byte[]? raw, Composition? edit = null) =>
+        StoreCached(m, text, raw != null && edit == null && m.Remote.Length != 0
+            ? CachedMime.Pack(raw) : new CachedMime(raw), edit);
+
+    internal long StoreCached(Letter m, string text, CachedMime body, Composition? edit = null)
     {
         Atomic(() =>
         {
@@ -47,7 +88,8 @@ public sealed partial class Vault
                 m.Thread = m.MessageId.Length > 0 ? m.MessageId : Ids.New();
             m.Id = Value<long>(UpsertSql, m.Id == 0 ? null : m.Id, m.Account, m.Folder, m.Remote, m.RemoteFolder, m.MessageId, m.Thread, m.Sender, m.Address, m.Recipients,
                 m.Subject, m.Preview, m.Date.ToUnixTimeSeconds(), m.Read, m.Flag, m.Pin, m.Other, m.HasFiles, m.Category, m.Snooze, m.Reminder, (int)m.Delivery, m.Due, m.Error);
-            Run("INSERT OR REPLACE INTO bodies(id,raw,compose) VALUES(@0,@1,@2)", m.Id, raw, edit == null ? null : JsonSerializer.SerializeToUtf8Bytes(edit));
+            Run("INSERT OR REPLACE INTO bodies(id,raw,compose,raw_bytes) VALUES(@0,@1,@2,@3)",
+                m.Id, body.Bytes, edit == null ? null : JsonSerializer.SerializeToUtf8Bytes(edit), body.OriginalSize);
             Run("INSERT OR REPLACE INTO search(rowid,sender,recipients,subject,body) VALUES(@0,@1,@2,@3,@4)", m.Id, m.Sender + " " + m.Address, m.Recipients, m.Subject, text);
         });
         return m.Id;
@@ -55,7 +97,18 @@ public sealed partial class Vault
     public Letter? LetterById(long id) => Query($"SELECT {Columns} FROM letters WHERE id=@0", Map, id).FirstOrDefault();
     public Letter? Existing(string account, string rf, string remote) => Query($"SELECT {Columns} FROM letters WHERE account=@0 AND rf=@1 AND remote=@2 AND remote<>''", Map, account, rf, remote).FirstOrDefault();
     public Letter? ByMessageId(string account, string mid, string folder) => Query($"SELECT {Columns} FROM letters WHERE account=@0 AND mid=@1 AND folder=@2 AND mid<>'' LIMIT 1", Map, account, mid, folder).FirstOrDefault();
-    public byte[]? Raw(long id) => Value<byte[]>("SELECT raw FROM bodies WHERE id=@0", id);
+    public byte[]? Raw(long id) => Query("SELECT raw,raw_bytes FROM bodies WHERE id=@0",
+        r => new CachedMime(r.IsDBNull(0) ? null : (byte[])r[0], r.GetInt32(1)), id).FirstOrDefault().Unpack();
+    internal (Composition? Draft, CachedMime Message) ReaderBody(long id)
+    {
+        // Fetch the active representation in one consistent snapshot. Parse
+        // and decompress only after releasing the database lock.
+        var row = Query("SELECT compose IS NOT NULL,coalesce(compose,raw),raw_bytes FROM bodies WHERE id=@0",
+            r => (Editing: r.GetBoolean(0), Data: r.IsDBNull(1) ? null : (byte[])r[1], Length: r.GetInt32(2)),
+            id).FirstOrDefault();
+        return row.Editing ? (JsonSerializer.Deserialize<Composition>(row.Data!), default) :
+            (null, new CachedMime(row.Data, row.Length));
+    }
     public Composition? Draft(long id)
     {
         var data = Value<byte[]>("SELECT compose FROM bodies WHERE id=@0", id);
@@ -171,7 +224,7 @@ public sealed partial class Vault
         });
     }
 
-    public List<Letter> List(MailQuery q)
+    public List<Letter> List(MailQuery q, Letter? after = null)
     {
         var (where, args) = SearchSyntax.Build(q);
         var order = q.Sort switch
@@ -181,10 +234,37 @@ public sealed partial class Vault
             Sort.Subject => "subject COLLATE NOCASE,stamp DESC,id",
             _ => "sender COLLATE NOCASE,stamp DESC,id"
         };
+        // Seek from the last displayed row. A delivery above it while the user
+        // is scrolling must not repeat the last message or skip an older one.
+        string boundary = "";
+        if (after != null)
+        {
+            string Bind(object value)
+            {
+                string slot = "@" + args.Count;
+                args.Add(value);
+                return slot;
+            }
+            string pin = Bind(after.Pin ? 1 : 0), time = Bind(after.Date.ToUnixTimeSeconds()), id = Bind(after.Id);
+            if (q.Sort == Sort.Newest)
+                boundary = $"(pin,stamp,id)<({pin},{time},{id})";
+            else
+            {
+                string tail = $"(stamp,id)>({time},{id})";
+                if (q.Sort is Sort.Sender or Sort.Subject)
+                {
+                    string column = q.Sort == Sort.Subject ? "subject COLLATE NOCASE" : "sender COLLATE NOCASE";
+                    string value = Bind(q.Sort == Sort.Subject ? after.Subject : after.Sender);
+                    tail = $"({column}>{value} OR ({column}={value} AND (stamp<{time} OR (stamp={time} AND id>{id}))))";
+                }
+                boundary = $"(pin<{pin} OR (pin={pin} AND {tail}))";
+            }
+        }
+        string pageWhere = boundary == "" ? where : $"{where} AND {boundary}";
         string sql;
         var paging = $" LIMIT @{args.Count} OFFSET @{args.Count + 1}";
         args.Add(Math.Clamp(q.Limit, 1, 2000));
-        args.Add(Math.Max(q.Offset, 0));
+        args.Add(after == null ? Math.Max(q.Offset, 0) : 0);
         if (q.Threads && q.Folder is not (Folders.Drafts or Folders.Outbox))
         {
             // In the usual date view, find heads in page order. The correlated lookups
@@ -196,7 +276,7 @@ public sealed partial class Vault
                     same += " AND s.other=h.other";
                 sql = $"""
                     SELECT {Columns},(SELECT COUNT(*) FROM letters s WHERE {same})
-                    FROM letters h WHERE {where} AND h.id=(
+                    FROM letters h WHERE {pageWhere} AND h.id=(
                        SELECT s.id FROM letters s WHERE {same} ORDER BY s.pin DESC,s.stamp DESC,s.id DESC LIMIT 1)
                     ORDER BY pin DESC,{order}{paging}
                     """;
@@ -210,11 +290,12 @@ public sealed partial class Vault
                   WINDOW w AS (PARTITION BY account,thread ORDER BY pin DESC,{order})
                 )
                 SELECT {Columns},g.n FROM letters JOIN (SELECT id AS gid,n FROM grouped WHERE rn=1) g ON letters.id=g.gid
+                {(boundary == "" ? "" : "WHERE " + boundary)}
                 ORDER BY pin DESC,{order}{paging}
                 """;
         }
         else
-            sql = $"SELECT {Columns} FROM letters WHERE {where} ORDER BY pin DESC,{order}{paging}";
+            sql = $"SELECT {Columns} FROM letters WHERE {pageWhere} ORDER BY pin DESC,{order}{paging}";
         return Query(sql, Map, args.ToArray());
     }
     public void SetLocal(long id, string field, object val)
@@ -330,7 +411,7 @@ public sealed partial class Vault
         Atomic(() =>
         {
             Run("UPDATE letters SET folder='Sent Items',remote=@0,rf=@1,delivery=0,due=0,error='',stamp=@2,seen=1 WHERE id=@3 AND delivery=2", remote, rf, Now, id);
-            Run("UPDATE bodies SET raw=@0,compose=NULL WHERE id=@1", copy, id);
+            Run("UPDATE bodies SET raw=@0,compose=NULL,raw_bytes=0 WHERE id=@1", copy, id);
         });
     }
     public List<Letter> Wake(long unix)

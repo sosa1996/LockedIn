@@ -1,7 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- PerMonitorV2 is declared in the WPF manifest. WinForms is only used for the tray and screen inventory. -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <OutputType>WinExe</OutputType>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <RustDll>$(MSBuildProjectDirectory)\..\artifacts\rust\release\lockedin_core.dll</RustDll>

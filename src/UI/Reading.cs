@@ -5,17 +5,19 @@ namespace LockedIn;
 
 public sealed partial class MainWindow
 {
-    async Task<ParsedMail> ParseItem(Letter m, bool includeFiles = false, CancellationToken cancellation = default)
+    Task<ParsedMail> ParseItem(Letter m, bool includeFiles = false, CancellationToken cancellation = default)
     {
-        return await Task.Run(() =>
+        return Task.Run(() =>
         {
             cancellation.ThrowIfCancellationRequested();
-            if (vault.Draft(m.Id) is { } d)
+            var (draft, message) = vault.ReaderBody(m.Id);
+            cancellation.ThrowIfCancellationRequested();
+            if (draft is { } d)
             {
                 var body = SafeContent.Parse(d.Html, d.Plain);
                 return new ParsedMail(m, body, d.From, d.To, d.Cc, d.From, d.References, d.Files, d.CalendarData, "", false, false);
             }
-            var bytes = vault.Raw(m.Id) ?? throw new UserProblem(L("This message is no longer in the cache.", "لم تعد الرسالة موجودة في ذاكرة التخزين المؤقت."));
+            var bytes = message.Unpack() ?? throw new UserProblem(L("This message is no longer in the cache.", "لم تعد الرسالة موجودة في ذاكرة التخزين المؤقت."));
             cancellation.ThrowIfCancellationRequested();
             var parsed = MailCodec.Parse(bytes, forReader: !includeFiles);
             bool different = !parsed.Summary.Address.Equals(m.Address, StringComparison.OrdinalIgnoreCase);

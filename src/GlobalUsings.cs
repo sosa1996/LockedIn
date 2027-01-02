@@ -21,7 +21,6 @@ global using System.Windows.Media.Imaging;
 global using System.Windows.Threading;
 global using static LockedIn.Words;
 global using static LockedIn.Ui;
-global using Forms = System.Windows.Forms;
 global using IOPath = System.IO.Path;
 global using MediaColor = System.Windows.Media.Color;
 global using Mail = LockedIn.Letter;

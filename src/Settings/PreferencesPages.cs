@@ -47,13 +47,15 @@ public sealed partial class MainWindow
         {
             var count = db.Value<long>("SELECT COUNT(*) FROM letters");
             Section(L("Local storage", "التخزين المحلي"), L($"{count:N0} messages · ", "عدد الرسائل " + count + " · ") + SizeString(new FileInfo(db.FilePath).Length));
-            Add(Tick(L("Work offline", "العمل دون اتصال"), edit.Offline, b => edit.Offline = b));
+            Add(Note(L("LockedIn keeps the last six months of mail on this PC for offline reading and search. Scroll down while online to download older mail. Previously downloaded messages stay available.",
+                "يحتفظ التطبيق ببريد آخر ستة أشهر على هذا الجهاز للقراءة والبحث دون اتصال. مرّر للأسفل أثناء الاتصال لتنزيل البريد الأقدم. تبقى الرسائل المنزّلة سابقًا متاحة.")),
+                Tick(L("Work offline", "العمل دون اتصال"), edit.Offline, b => edit.Offline = b));
             int[] intervals = [1, 2, 5, 10, 15, 30, 60, 120];
             int[] sizes = [10, 25, 50, 100, 200, 250];
             Add(Field(L("Check for new mail", "البحث عن بريد جديد"), Choice(intervals.Select(n => L($"Every {n} min", $"كل {n} دقيقة")), Array.IndexOf(intervals, edit.Interval), i => edit.Interval = intervals[i])),
                 Field(L("Messages per sync batch", "عدد الرسائل لكل دفعة مزامنة"), Choice(sizes.Select(n => n.ToString()), Array.IndexOf(sizes, edit.BatchSize), i => edit.BatchSize = sizes[i])));
-            Section(L("Manage cache", "إدارة التخزين المؤقت"), L("Clearing removes downloaded IMAP and API mail, including local flags, reminders and labels on those copies. The next sync downloads it again. Drafts, queued messages, POP and local imports are retained.",
-                "يمسح البريد المنزّل عبر IMAP وواجهات البرمجة، بما في ذلك العلامات والتذكيرات والفئات المحلية. ستتم إعادة تنزيله في المزامنة التالية. تبقى المسودات والصادر وPOP والواردات المحلية."));
+            Section(L("Manage cache", "إدارة التخزين المؤقت"), L("Clearing removes downloaded mail and its local flags, reminders and labels. Sync restores the last six months. Scroll to download older mail again. Drafts, queued messages, POP mail and imports stay on this PC.",
+                "يؤدي المسح إلى إزالة البريد المنزّل وعلاماته وتذكيراته وتسمياته المحلية. تستعيد المزامنة آخر ستة أشهر. مرّر لتنزيل البريد الأقدم مجددًا. تبقى المسودات والرسائل المعلّقة وبريد POP والرسائل المستوردة على الجهاز."));
             Add(ActionButton(L("Clear local cache", "مسح الذاكرة المؤقتة"), () => ClearDownloaded(), TrashIcon));
             Section(L("Backup and restore", "النسخ الاحتياطي والاستعادة"), L("Backups contain preferences, templates, rules and signatures. They exclude passwords, connected accounts and mail. Restore with this Windows profile.",
                 "تشمل النسخة الإعدادات والقوالب والقواعد والتواقيع من دون كلمات المرور أو الحسابات أو البريد. استعدها من ملف تعريف Windows نفسه."));
@@ -71,12 +73,13 @@ public sealed partial class MainWindow
                     Dialogs.Guard(this, () =>
                     {
                         var restored = db.ReadBackup(picker.FileName);
-                        restored.CheckUpdates = false;
-                        restored.UpdateFolder = "";
-                        if (Dialogs.Confirm(this, SettingsText, L("Review the restored preferences before saving. Automatic updates will stay off.", "راجع التفضيلات المستعادة قبل الحفظ. ستظل التحديثات التلقائية متوقفة.")))
+                        // Never import a release source or override the update choice on this PC.
+                        restored.CheckUpdates = edit.CheckUpdates;
+                        restored.UpdateFolder = edit.UpdateFolder;
+                        restored.UpdatePolicySet = true;
+                        if (Dialogs.Confirm(this, SettingsText, L("Review the restored preferences before saving. This PC’s update settings will stay the same.", "راجع التفضيلات المستعادة قبل الحفظ. ستبقى إعدادات التحديث لهذا الكمبيوتر كما هي.")))
                         {
                             edit = restored;
-                            useUpdateFolder = false;
                             ShowSection(selected);
                         }
                     });

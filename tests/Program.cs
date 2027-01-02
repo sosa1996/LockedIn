@@ -77,6 +77,15 @@ internal static partial class Program
                 Check(offline.Attempts == 0, "read timing and repeated newsletter navigation stay offline");
                 return 0;
             }
+            if (args.Contains("--update-and-scroll"))
+            {
+                using var offline = new OfflineTraffic();
+                SynchronizationContext.SetSynchronizationContext(new System.Windows.Threading.DispatcherSynchronizationContext());
+                UpdatePanelTests();
+                BulkChecks();
+                Check(offline.Attempts == 0, "updates and scrolling exercised without a live mail connection");
+                return 0;
+            }
             if (args.Contains("--action-layout"))
             {
                 using var offline = new OfflineTraffic();
@@ -150,6 +159,12 @@ internal static partial class Program
                 Check(offline.Attempts == 0, "update fixtures never access the network");
             }
             if (args.Contains("--updates-only")) return 0;
+            using (var offline = new OfflineTraffic())
+            {
+                Task.Run(CacheWindowTests).GetAwaiter().GetResult();
+                Check(offline.Attempts == 0, "cache, history and paging fixtures never contact a live service");
+            }
+            if (args.Contains("--cache-only")) return 0;
             VaultTests();
             using (var probes = new OfflineTraffic())
             {

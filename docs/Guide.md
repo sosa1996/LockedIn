@@ -66,27 +66,52 @@ Image hosts can see your IP address and when you open mail. In **Settings → Pr
 | Check a message's state | Outbox and the bell in the title bar |
 | Find specific mail | Try **from:alex has:attachment is:unread**, **subject:"budget review"** or **after:2026-01-01** |
 
-Search runs across cached folders in the selected account. The initial sync brings mail in batches. Wait for older items to arrive before relying on search. If a change fails, open the bell to inspect pending edits. Stopping retries affects the listed edits for that account. It does not reverse an operation the server already applied.
+### Reading mail offline
+
+LockedIn downloads the last six months of Microsoft, Gmail and IMAP mail in batches.
+The first messages appear while the rest are syncing.
+Search covers messages already saved on this PC.
+Attachments included in downloaded messages are available offline too.
+
+For older messages, open a folder while online, sort by newest and scroll down.
+You can also select **Load older mail** when you reach the end of a short folder.
+Previously downloaded mail stays available as it ages.
+POP keeps its existing download behavior.
+You can see the size of the encrypted cache in **Settings → General → Storage and offline**.
+
+If a change fails, open the bell to inspect pending edits.
+Stopping retries affects the listed edits for that account and leaves any changes already applied by the server in place.
 
 **Keep LockedIn running** for reminders, automatic sync, scheduled messages and undo send. Minimizing to the tray is optional. If a send was interrupted, check the provider's Sent Items before requeueing. A server may have accepted the message before the connection broke.
 
 ## Data, updates and uninstall
 
 - Portable means the binary needs no installation. Both versions share the Windows user's encrypted profile at **%LOCALAPPDATA%\LockedIn\Profile**. Mail does not travel with the EXE. Keep the database and profile key together. Windows DPAPI binds the key to this user context.
-- Settings → Storage backs up preferences, signatures, rules and templates for the same Windows profile. Account credentials, contacts and mail are excluded. Export irreplaceable messages, calendar entries and contacts before removing an account. Explicit EML, CSV and ICS exports are plaintext. Clearing the cache discards local annotations on downloaded mail.
+- **Settings → General → Storage and offline** backs up preferences, signatures, rules and templates for the same Windows profile.
+  Account credentials, contacts and mail are excluded.
+  Export irreplaceable messages, calendar entries and contacts before removing an account.
+  Explicit EML, CSV and ICS exports are plaintext.
+  Clearing the cache discards local annotations on downloaded mail.
 - The installer targets **%LOCALAPPDATA%\Programs\LockedIn**. Use Windows Installed apps or the included Uninstall.exe to remove the installed files. It retains your mail profile. For a portable copy, turn off Start with Windows and close the application before removing its program files.
 
 ### Automatic updates
 
-The official Windows downloads check GitHub daily while LockedIn is running and online.
+Automatic updates are on by default for both Windows downloads.
+LockedIn checks GitHub once every 24 hours while online, including at launch or resume if a check is due.
 New stable versions download in the background and install after you exit.
 Minimizing the app keeps it running.
 The portable version replaces only **LockedIn.exe** in its existing folder.
 Your accounts, drafts, mail and settings stay in the same profile.
 
-Open **Settings → General → Startup and updates** to check now, cancel a pending update or turn automatic updates off.
-Canceling a GitHub update postpones the next automatic check for a day.
-You can still check manually.
+Version 1.0.2 upgrades the local mail cache the first time it opens.
+Use 1.0.2 or later with that profile once it has been upgraded.
+
+Open **Settings → Info** and select **Check for updates** to check immediately.
+If a newer version is available, the button changes to **Update**.
+Select it to download the update and install it when you exit.
+To update only when you choose, clear **Update LockedIn automatically** and select **Save**.
+This stops automatic checks and cancels any automatic update waiting to install.
+Canceling an update postpones the next automatic check for a day.
 For a private distribution, **Update source** lets you select a local folder containing **LockedInSetup.exe** and its signed **lockedin-update.json**.
 This replaces GitHub checks and works offline.
 

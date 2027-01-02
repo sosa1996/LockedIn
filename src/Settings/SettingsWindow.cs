@@ -27,7 +27,8 @@ public sealed partial class MainWindow
             ["mail"] = MailText,
             ["calendar"] = CalendarText,
             ["contacts"] = PeopleText,
-            ["privacy"] = L("Privacy", "الخصوصية")
+            ["privacy"] = L("Privacy", "الخصوصية"),
+            ["info"] = L("Info", "معلومات")
         };
         readonly Dictionary<string, string> icons = new()
         {
@@ -36,7 +37,8 @@ public sealed partial class MainWindow
             ["mail"] = MailIcon,
             ["calendar"] = CalendarIcon,
             ["contacts"] = PeopleIcon,
-            ["privacy"] = "\uE72E"
+            ["privacy"] = "\uE72E",
+            ["info"] = "\uE946"
         };
         readonly (string Id, string Group, string Title)[] pages = [
             ("accounts","accounts",L("Email accounts","حسابات البريد الإلكتروني")),
@@ -47,7 +49,7 @@ public sealed partial class MainWindow
             ("language","general",L("Language and time","اللغة والوقت")),
             ("keys","general",L("Keyboard shortcuts","اختصارات لوحة المفاتيح")),
             ("storage","general",L("Storage and offline","التخزين ودون اتصال")),
-            ("startup","general",L("Startup and updates","بدء التشغيل والتحديثات")),
+            ("startup","general",L("Startup","بدء التشغيل")),
             ("layout","mail",L("Layout","التخطيط")),
             ("compose","mail",L("Compose and reply","الإنشاء والرد")),
             ("templates","mail",L("Templates","القوالب")),
@@ -56,7 +58,8 @@ public sealed partial class MainWindow
             ("junk","mail",Folders.Title(Folders.Junk)),
             ("calendar","calendar",L("View and reminders","العرض والتذكيرات")),
             ("contacts","contacts",ContactsText),
-            ("privacy","privacy",L("Data and privacy","البيانات والخصوصية"))
+            ("privacy","privacy",L("Data and privacy","البيانات والخصوصية")),
+            ("info","info",L("About and updates","حول التطبيق والتحديثات"))
         ];
         string selected = "";
         internal IEnumerable<string> Pages => pages.Select(x => x.Id);
@@ -181,6 +184,9 @@ public sealed partial class MainWindow
                     break;
                 case "startup":
                     Startup();
+                    break;
+                case "info":
+                    InfoPage();
                     break;
                 case "storage":
                     Storage();

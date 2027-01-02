@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Reflection;
+using System.Runtime.InteropServices;
 using System.Windows.Forms;
 using System.Threading.Tasks;
 
@@ -66,32 +67,37 @@ namespace LockedInSetup
                 InstallFiles(Location, delegate { Register(desktop); });
             });
         }
+        // Compact only the new executable under our exclusive handle, before the
+        // normal hash check. Windows can map its pages without unpacking the
+        // entire runtime at launch. Other filesystems keep the ordinary copy.
+        [StructLayout(LayoutKind.Sequential)]
+        struct CompressionInfo { public uint Algorithm, Flags; }
+        [DllImport("WofUtil.dll", ExactSpelling = true)]
+        [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+        static extern int WofSetFileDataLocation(Microsoft.Win32.SafeHandles.SafeFileHandle file, uint provider,
+            ref CompressionInfo info, uint length);
+        static void CompactExecutable(FileStream file)
+        {
+            const uint FileProvider = 2, Lzx = 1;
+            var info = new CompressionInfo { Algorithm = Lzx, Flags = 0 };
+            try { WofSetFileDataLocation(file.SafeFileHandle, FileProvider, ref info, (uint)Marshal.SizeOf(info)); }
+            catch (DllNotFoundException) { }
+            catch (EntryPointNotFoundException) { }
+        }
         static void Extract(string stage, bool portable = false)
         {
             foreach (string name in Files)
             {
                 bool packed = name == "LockedIn.exe";
-                using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(packed ? name + ".gz" : name))
-                using (var output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                using (var input = Assembly.GetExecutingAssembly().GetManifestResourceStream(packed ? name + ".lzms" : name))
+                using (var output = new FileStream(Path.Combine(stage, name), FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
                 {
                     if (input == null)
                         throw new InvalidDataException();
-                    if (packed)
-                    {
-                        using (var payload = new System.IO.Compression.GZipStream(input, System.IO.Compression.CompressionMode.Decompress))
-                        {
-                            byte[] buffer = new byte[65536];
-                            int n;
-                            while ((n = payload.Read(buffer, 0, buffer.Length)) > 0)
-                            {
-                                if (output.Length + n > 384L * 1024 * 1024)
-                                    throw new InvalidDataException();
-                                output.Write(buffer, 0, n);
-                            }
-                        }
-                    }
+                    if (packed) Payload.Extract(input, output);
                     else input.CopyTo(output);
                     output.Flush(true);
+                    if (packed && !portable) CompactExecutable(output);
                 }
             }
             VerifyFiles(stage, false, portable);
@@ -114,6 +120,21 @@ namespace LockedInSetup
                 new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart) >= incoming)
                 Fail(L("This portable copy cannot be updated.", "لا يمكن تحديث هذه النسخة المحمولة."));
         }
+        static void CompactPortable(string path, string expected)
+        {
+            // ReplaceFile preserves the old file's compression attributes.
+            // Compact the verified replacement while the backup still exists.
+            Regular(path);
+            FileStream file;
+            try { file = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None); }
+            catch (UnauthorizedAccessException) { return; }
+            catch (IOException) { return; }
+            using (file)
+            {
+                if (Digest(file) != expected) throw new InvalidDataException();
+                CompactExecutable(file);
+            }
+        }
         static void ReplacePortable(string exe, Version incoming)
         {
             VerifyPortable(exe, incoming);
@@ -132,6 +153,7 @@ namespace LockedInSetup
                 File.Replace(replacement, exe, backup);
                 try
                 {
+                    CompactPortable(exe, expected);
                     if (Digest(exe) != expected) throw new InvalidDataException();
                 }
                 catch
@@ -225,6 +247,7 @@ namespace LockedInSetup
                 {
                 });
                 progress = 21;
+                if (InstalledKiB(target) <= 0) return progress;
                 if (!Link(link, exe, true) || Link(link, exe, true))
                     return progress;
                 Link(link, exe, false);

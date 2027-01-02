@@ -58,18 +58,20 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
     // Parse only the fields needed by the mail store. Retaining a JsonDocument
     // for a large base64 payload can leave a similarly sized rented metadata
     // buffer in the shared pool, even when the message has only a few fields.
-    internal static (HashSet<string> Labels, string Thread, byte[]? Mime) ParseResponse(ReadOnlySpan<byte> json)
+    internal static (HashSet<string> Labels, string Thread, byte[]? Mime, DateTimeOffset? Received) ParseResponse(ReadOnlySpan<byte> json)
     {
         var reader = new Utf8JsonReader(json, new JsonReaderOptions { MaxDepth = 32 });
         if (!reader.Read() || reader.TokenType != JsonTokenType.StartObject) throw new JsonException();
         HashSet<string>? labels = null;
         byte[]? raw = null;
         string? thread = null;
+        DateTimeOffset? received = null;
         while (reader.Read() && reader.TokenType == JsonTokenType.PropertyName)
         {
             bool content = reader.ValueTextEquals("raw"u8);
             bool ids = reader.ValueTextEquals("labelIds"u8);
             bool conversation = reader.ValueTextEquals("threadId"u8);
+            bool date = reader.ValueTextEquals("internalDate"u8);
             if (!reader.Read()) throw new JsonException();
             if (content)
             {
@@ -100,10 +102,14 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
                     throw new JsonException();
                 thread = reader.GetString();
             }
+            else if (date && reader.TokenType == JsonTokenType.String && reader.ValueSpan.Length <= 20 &&
+                long.TryParse(reader.GetString(), NumberStyles.Integer, CultureInfo.InvariantCulture, out var milliseconds) &&
+                milliseconds is >= -62135596800000 and <= 253402300799999)
+                received = DateTimeOffset.FromUnixTimeMilliseconds(milliseconds);
             else reader.Skip();
         }
         if (reader.TokenType != JsonTokenType.EndObject || reader.Read()) throw new JsonException();
-        return (labels ?? [], thread ?? "", raw);
+        return (labels ?? [], thread ?? "", raw, received);
     }
 
     async Task Get(string id, bool history, CancellationToken ct)
@@ -116,14 +122,14 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
         try
         {
             var bytes = await api.Request(Root + "messages/" + Escape(id) + "?format=" + (cached == null ? "raw" : "minimal"), ct, max: 68 * 1024 * 1024);
-            var (labels, threadId, mime) = ParseResponse(bytes);
+            var (labels, threadId, mime, received) = ParseResponse(bytes);
             string folder = Folder(labels);
             bool read = !labels.Contains("UNREAD"), flag = labels.Contains("STARRED");
-            if (!sync.Known(folder, "", id, read, flag))
+            if (!sync.Known(folder, "", id, read, flag, cached))
             {
                 bool? other = labels.Contains("CATEGORY_PROMOTIONS") || labels.Contains("CATEGORY_SOCIAL") || labels.Contains("CATEGORY_FORUMS") ? true :
                     labels.Contains("CATEGORY_PERSONAL") ? false : null;
-                sync.Receive(mime ?? throw new FormatException(), folder, "", id, read, flag, other, threadId);
+                sync.Receive(mime ?? throw new FormatException(), folder, "", id, read, flag, other, threadId, received);
             }
             var stored = cached ?? Db.Existing(Id, "", id);
             if (stored != null)
@@ -171,9 +177,44 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
         if (next != "")
             sync.More = true;
     }
+    async Task Older(string folder, CancellationToken ct)
+    {
+        var page = sync.OlderPage;
+        if (page.Done) return;
+        string? label = SystemLabels.TryGetValue(folder, out var system)
+            ? system : userLabels.FirstOrDefault(pair => pair.Value == folder).Key;
+        if (label == null) return;
+        string query = "before:" + page.Before.ToString(CultureInfo.InvariantCulture);
+        if (folder == Folders.Archive) query += " -in:inbox -in:sent -in:drafts -in:spam -in:trash";
+        var url = Root + "messages?includeSpamTrash=true&maxResults=" + sync.Limit + "&q=" + Escape(query);
+        if (label != "") url += "&labelIds=" + Escape(label);
+        if (page.Next != "") url += "&pageToken=" + Escape(page.Next);
+        JsonElement list;
+        try { list = await api.Json(url, ct); }
+        catch (ProviderFailure ex) when (page.Next != "" && ex.Status == HttpStatusCode.BadRequest)
+        {
+            sync.OlderCursor(page with { Next = "" });
+            throw;
+        }
+        if (list.Obj("messages").ValueKind != JsonValueKind.Array && list.Str("resultSizeEstimate") != "0")
+            throw new FormatException();
+        foreach (var m in list.Arr("messages"))
+        {
+            ct.ThrowIfCancellationRequested();
+            await Get(m.Str("id"), false, ct);
+        }
+        string next = list.Str("nextPageToken");
+        ct.ThrowIfCancellationRequested();
+        sync.OlderCursor(page with { Next = next, Done = next == "" });
+    }
     public async Task Pull(CancellationToken ct)
     {
         await Labels(ct);
+        if (sync.OlderFolder is { } folder)
+        {
+            await Older(folder, ct);
+            return;
+        }
         string cursor = Db.Cursor(Id, "history");
         if (cursor != "")
         {
@@ -188,7 +229,11 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
                 cursor = "";
                 Db.Atomic(() =>
                 {
-                    Db.Run("INSERT OR IGNORE INTO rescanning SELECT id FROM letters WHERE account=@0 AND remote<>''", Id);
+                    // A recent-only inventory cannot establish that an older
+                    // message is gone. Keep older copies available offline.
+                    Db.Run("DELETE FROM rescanning WHERE letter IN (SELECT id FROM letters WHERE account=@0)", Id);
+                    Db.Run("INSERT OR IGNORE INTO rescanning SELECT id FROM letters WHERE account=@0 AND remote<>'' AND stamp>=@1",
+                        Id, sync.RecentSince);
                     Db.Cursor(Id, "history", "");
                     Db.Cursor(Id, "historyPage", "");
                     Db.Cursor(Id, "backfill", "");
@@ -203,7 +248,21 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
         string page = Db.Cursor(Id, "backfill");
         if (page == "done")
             return;
-        string url = Root + "messages?includeSpamTrash=true&maxResults=" + sync.Limit;
+        // Pin the six-calendar-month boundary for all pages in this traversal.
+        // Tokens from the old unbounded request cannot be reused with a new q.
+        if (page == "" || !long.TryParse(Db.Cursor(Id, "recent-start"), out long since) || since <= 0)
+        {
+            since = sync.RecentSince;
+            if (page != "") Db.Cursor(Id, "backfill", "");
+            page = "";
+            // A reset (including an interrupted upgrade or stopping retries)
+            // may have marked all mail for reconciliation. This snapshot only
+            // establishes which messages are present inside its date range.
+            Db.Run("DELETE FROM rescanning WHERE letter IN (SELECT id FROM letters WHERE account=@0 AND stamp<@1)", Id, since);
+            Db.Cursor(Id, "recent-start", since.ToString(CultureInfo.InvariantCulture));
+        }
+        string url = Root + "messages?includeSpamTrash=true&maxResults=" + sync.Limit +
+            "&q=" + Escape("after:" + (since - 1).ToString(CultureInfo.InvariantCulture));
         if (page != "")
             url += "&pageToken=" + Escape(page);
         JsonElement snapshot;
@@ -225,9 +284,9 @@ public sealed class GoogleMail(SyncBatch sync, ApiClient api) : IMailTransport
             if (next.Length == 0)
             {
                 sync.Changes += Db.Run("""
-                    DELETE FROM letters WHERE account=@0 AND id IN (SELECT letter FROM rescanning)
+                    DELETE FROM letters WHERE account=@0 AND stamp>=@1 AND id IN (SELECT letter FROM rescanning)
                     AND NOT EXISTS(SELECT 1 FROM pending WHERE letter=letters.id)
-                    """, Id);
+                    """, Id, since);
                 Db.Run("DELETE FROM rescanning WHERE letter IN (SELECT id FROM letters WHERE account=@0)", Id);
             }
             Db.Cursor(Id, "backfill", next.Length > 0 ? next : "done");

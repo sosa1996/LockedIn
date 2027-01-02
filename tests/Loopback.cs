@@ -27,6 +27,7 @@ internal static partial class Program
         internal readonly List<string> Commands = [];
         internal readonly List<string> Data = [];
         internal int Transfers;
+        internal bool Historical;
         Stream stream = Stream.Null;
         public MailService Client(Type service)
         {
@@ -221,7 +222,8 @@ internal static partial class Program
                         await Send("* SEARCH" + (present ? " 1" : ""));
                         break;
                     case "UID" when command.StartsWith("UID SEARCH"):
-                        bool found = present && (!command.EndsWith("FLAGGED") || Flagged);
+                        bool found = present && (!command.EndsWith("FLAGGED") || Flagged) &&
+                            (!Historical || !command.Contains("SINCE "));
                         await Send("* SEARCH" + (found ? " " + uid : ""));
                         break;
                     case "UID" when command.StartsWith("UID STORE"):
@@ -245,7 +247,8 @@ internal static partial class Program
                             await Send("* 1 FETCH (UID " + uid + " BODY[] {" + body.Length + "}\r\n" + body + ")");
                         }
                         else
-                            await Send("* 1 FETCH (UID " + uid + " FLAGS (" + (Flagged ? "\\Flagged" : "") + ") RFC822.SIZE " + body.Length + ")");
+                            await Send("* 1 FETCH (UID " + uid + " FLAGS (" + (Flagged ? "\\Flagged" : "") + ")" +
+                                (Historical ? " INTERNALDATE \"01-Jan-2019 12:00:00 +0000\"" : "") + " RFC822.SIZE " + body.Length + ")");
                         break;
                     case "CLOSE" or "UNSELECT":
                         break;
@@ -369,6 +372,35 @@ internal static partial class Program
             await mail.Pull(ct);
             Check(peer.Transfers == 1 && brokenBatch.Issues.Count == 1 && db.List(new(broken.Id)).Count == 0,
                 "invalid IMAP MIME is reported once without downloading it on every poll");
+        }, peer.Imap);
+        var historyAccount = account with { Id = Ids.New(), Provider = Provider.Imap };
+        db.SaveAccount(historyAccount, c);
+        var recent = new SyncBatch(db, historyAccount, new());
+        peer = new Peer(cert, ct) { Historical = true };
+        await peer.Run(async port =>
+        {
+            historyAccount.InPort = port;
+            await using var mail = new ProtocolMail(recent, c, peer.Client);
+            await mail.Pull(ct);
+            Check(peer.Transfers == 0 && db.List(new(historyAccount.Id)).Count == 0 &&
+                peer.Commands.Any(x => x.Contains("INTERNALDATE")) && peer.Commands.Any(x => x.Contains("SINCE ")),
+                "IMAP skips historical bodies on first sync and limits its inventory to recent missing messages");
+        }, peer.Imap);
+        var browse = new SyncBatch(db, historyAccount, new()) { OlderFolder = Folders.Inbox, OlderBefore = recent.RecentSince };
+        peer = new Peer(cert, ct) { Historical = true };
+        await peer.Run(async port =>
+        {
+            historyAccount.InPort = port;
+            await using var mail = new ProtocolMail(browse, c, peer.Client);
+            await mail.Pull(ct);
+            await mail.Pull(ct);
+            Check(peer.Transfers == 1 && peer.Commands.Count(x => x.Contains("BEFORE ")) == 1 &&
+                db.List(new(historyAccount.Id)).Single().Remote == "5:11" && browse.Added.Count == 0 &&
+                !MailCache.CanExtend(db, historyAccount, Folders.Inbox),
+                "IMAP scroll downloads the older body once and stops at the folder end");
+            MailCache.CheckUidValidity(db, historyAccount.Id, Folders.Inbox, 6);
+            Check(MailCache.CanExtend(db, historyAccount, Folders.Inbox),
+                "a new UID validity epoch reopens IMAP paging without removing older cached mail");
         }, peer.Imap);
         foreach (bool uidPlus in new[] { true, false })
         {

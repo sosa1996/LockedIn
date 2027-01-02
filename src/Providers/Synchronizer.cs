@@ -19,7 +19,8 @@ public sealed class Synchronizer(Vault db)
         Sessions.Remember(result);
         nextAttempt.TryRemove(result.Session.Account.Id, out _);
     }
-    public async Task<SyncResult?> Run(Account account, Preferences prefs, bool pull, bool manual, CancellationToken ct)
+    public async Task<SyncResult?> Run(Account account, Preferences prefs, bool pull, bool manual, CancellationToken ct,
+        Action? onMail = null, string? olderFolder = null, long before = 0)
     {
         if (prefs.Offline || !account.Enabled || !manual && !Eligible(account.Id))
             return null;
@@ -30,7 +31,12 @@ public sealed class Synchronizer(Vault db)
         {
             if (!db.HasAccount(account.Id))
                 return null;
-            var batch = new SyncBatch(db, account, prefs);
+            bool browsing = olderFolder != null;
+            if (browsing && !MailCache.CanExtend(db, account, olderFolder!)) return null;
+            var batch = new SyncBatch(db, account, prefs)
+            {
+                OnMail = browsing ? null : onMail, OlderFolder = olderFolder, OlderBefore = before
+            };
             bool first = db.Get<long>("lastsync", account.Id) == 0;
             bool succeeded = false;
             try
@@ -42,10 +48,15 @@ public sealed class Synchronizer(Vault db)
                     Provider.Google => new GoogleMail(batch, api!),
                     _ => new ProtocolMail(batch, db.Secrets(account.Id))
                 };
-                await MailSync.Deliver(batch, provider, ct);
-                if (db.PendingFor(account.Id).Count > 0)
-                    await MailSync.Flush(batch, provider, ct);
-                if (pull)
+                if (browsing)
+                    await provider.Pull(ct);
+                else
+                {
+                    await MailSync.Deliver(batch, provider, ct);
+                    if (db.PendingFor(account.Id).Count > 0)
+                        await MailSync.Flush(batch, provider, ct);
+                }
+                if (pull && !browsing)
                 {
                     await provider.Pull(ct);
                     if (db.PendingFor(account.Id).Count > 0 && batch.Issues.Count == 0)
@@ -60,7 +71,8 @@ public sealed class Synchronizer(Vault db)
                     }
                     db.Put("lastsync", account.Id, Now);
                 }
-                nextAttempt[account.Id] = Now + (batch.Issues.Count > 0 ? 60 : 0);
+                if (batch.Issues.Count > 0) nextAttempt[account.Id] = Now + 60;
+                else nextAttempt.TryRemove(account.Id, out _);
                 succeeded = true;
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { return null; }
@@ -71,7 +83,7 @@ public sealed class Synchronizer(Vault db)
             }
             var result = new SyncResult(account.Id, batch.Changes, first ? 0 : batch.Added.Count(m => m.Date.ToUnixTimeSeconds() >= Now - 3600),
                 succeeded && batch.More, batch.Issues.Distinct().ToArray(), Now);
-            if (!ct.IsCancellationRequested && !db.Disposed)
+            if (!browsing && !ct.IsCancellationRequested && !db.Disposed)
                 db.Put("status", account.Id, result);
             return result;
         }

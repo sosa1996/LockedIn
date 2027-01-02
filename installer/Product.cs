@@ -52,8 +52,12 @@ namespace LockedInSetup
         }
         internal static string Digest(string path)
         {
-            using (var hash = SHA256.Create())
             using (var file = File.OpenRead(path))
+                return Digest(file);
+        }
+        static string Digest(Stream file)
+        {
+            using (var hash = SHA256.Create())
                 return BitConverter.ToString(hash.ComputeHash(file)).Replace("-", "");
         }
         static void Regular(string path)
@@ -208,6 +212,21 @@ namespace LockedInSetup
             }
             finally { Marshal.ReleaseComObject(shortcut); }
         }
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+        static extern uint GetCompressedFileSizeW(string path, IntPtr high);
+        internal static int InstalledKiB(string directory)
+        {
+            long bytes = 0;
+            foreach (string name in Files)
+            {
+                string path = Path.Combine(directory, name);
+                // All three payloads are bounded below 4 GiB. On volumes
+                // without transparent compression this reports the normal size.
+                uint size = GetCompressedFileSizeW(path, IntPtr.Zero);
+                bytes += size == uint.MaxValue ? new FileInfo(path).Length : size;
+            }
+            return checked((int)((bytes + 1023) / 1024));
+        }
         internal static void Register(bool desktop)
         {
             bool startMade = false, desktopMade = false, existing;
@@ -232,7 +251,7 @@ namespace LockedInSetup
                     key.SetValue("DisplayIcon", exe);
                     key.SetValue("NoModify", 1, RegistryValueKind.DWord);
                     key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
-                    key.SetValue("EstimatedSize", (int)(new FileInfo(exe).Length / 1024), RegistryValueKind.DWord);
+                    key.SetValue("EstimatedSize", InstalledKiB(Location), RegistryValueKind.DWord);
                     key.SetValue("UninstallString", "\"" + Path.Combine(Location, Remove) + "\"");
                 }
             }

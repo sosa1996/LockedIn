@@ -7,6 +7,14 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
     public Vault Db { get; } = vault;
     public Account Account { get; } = account;
     public Preferences Settings { get; } = preferences;
+    internal long RecentSince { get; } = MailCache.Since(DateTimeOffset.UtcNow);
+    internal string? OlderFolder { get; init; }
+    internal long OlderBefore { get; init; }
+    internal OlderMailPage OlderPage => MailCache.Page(Db, Account.Id, OlderFolder!,
+        Math.Max(RecentSince, Math.Min(Now + 1, OlderBefore)));
+    internal void OlderCursor(OlderMailPage page) => MailCache.Save(Db, Account.Id, OlderFolder!, page);
+    internal Action? OnMail { get; init; }
+    long nextReport;
     public int Limit => Math.Clamp(Settings.BatchSize, 10, 250);
     public List<Letter> Added { get; } = [];
     public int Changes
@@ -23,7 +31,7 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
     {
         // A multi-minute first download must not block a queued or scheduled send.
         token.ThrowIfCancellationRequested();
-        if (Now < nextCheck)
+        if (OlderFolder != null || Now < nextCheck)
             return;
         nextCheck = Now + 2;
         if (Db.HasDue() && Db.Due(Account.Id).Count != 0)
@@ -67,9 +75,9 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
             break;
         }
     }
-    public bool Known(string folder, string rf, string remote, bool read, bool flag)
+    public bool Known(string folder, string rf, string remote, bool read, bool flag, Letter? cached = null)
     {
-        var m = Db.Existing(Account.Id, rf, remote);
+        var m = cached ?? Db.Existing(Account.Id, rf, remote);
         if (m == null)
             return false;
         if (m.Read != read || m.Flag != flag || m.Folder != folder)
@@ -79,7 +87,8 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
         }
         return true;
     }
-    public void Receive(byte[] raw, string folder, string rf, string remote, bool read, bool flag, bool? other = null, string? thread = null)
+    public void Receive(byte[] raw, string folder, string rf, string remote, bool read, bool flag, bool? other = null,
+        string? thread = null, DateTimeOffset? received = null)
     {
         var parsed = MailCodec.Parse(raw, false);
         var incoming = parsed.Summary with
@@ -88,11 +97,15 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
             Folder = folder,
             RemoteFolder = rf,
             Remote = remote,
+            // Keep sorting and pagination on the same clock as the provider.
+            // The original Date header remains untouched in the saved message.
+            Date = received is { Year: >= 1900 and <= 9998 } time ? time : parsed.Summary.Date,
             Read = read,
             Flag = flag
         };
         if (!string.IsNullOrEmpty(thread))
             incoming.Thread = thread;
+        var body = Vault.CachedMime.Pack(raw);
         Db.Atomic(() =>
         {
             if (!Db.HasAccount(Account.Id))
@@ -124,23 +137,36 @@ public sealed class SyncBatch(Vault vault, Account account, Preferences preferen
             var sorted = incoming with
             {
             };
-            SortNew(Settings, sorted, parsed.Newsletter, other);
+            // Browsing the archive must not run first-delivery rules on
+            // historical mail or queue changes to the provider.
+            if (OlderFolder == null)
+                SortNew(Settings, sorted, parsed.Newsletter, other);
+            else if (folder == Folders.Inbox)
+                sorted.Other = Match(Settings.OtherSenders, sorted.Address) ||
+                    !Match(Settings.FocusedSenders, sorted.Address) && !Match(Settings.Safe, sorted.Address) &&
+                    (other ?? parsed.Newsletter);
             // Never allow a rule to target a virtual or transactional folder.
             if (!Folders.Destinations.Contains(sorted.Folder) && sorted.Folder != folder && !Db.FolderList(Account.Id).Any(f => f.Name == sorted.Folder))
                 sorted.Folder = folder;
             incoming.Other = sorted.Other;
             incoming.Category = sorted.Category;
-            Db.Store(incoming, parsed.Body.Text, raw);
+            Db.StoreCached(incoming, parsed.Body.Text, body);
             if (sorted.Folder != folder)
                 Db.Modify(incoming.Id, Change.Move, sorted.Folder);
             if (sorted.Read != read)
                 Db.Modify(incoming.Id, Change.Read, sorted.Read ? "1" : "0");
             if (sorted.Flag != flag)
                 Db.Modify(incoming.Id, Change.Flag, sorted.Flag ? "1" : "0");
-            if (sorted.Folder == Folders.Inbox && !sorted.Read)
+            if (OlderFolder == null && sorted.Folder == Folders.Inbox && !sorted.Read)
                 Added.Add(incoming);
             Changes++;
         });
+        // Deliver the first visible row promptly and coalesce subsequent redraws.
+        if (OnMail != null && Environment.TickCount64 >= nextReport)
+        {
+            nextReport = Environment.TickCount64 + 1000;
+            OnMail();
+        }
     }
 }
 

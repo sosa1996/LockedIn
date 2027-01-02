@@ -159,7 +159,7 @@ internal static partial class Program
         }
         static void SettleClick(Window owner)
         {
-            Await(Task.Delay(System.Windows.Forms.SystemInformation.DoubleClickTime + 150));
+            Await(Task.Delay((int)MainWindow.GetDoubleClickTime() + 150));
             owner.UpdateLayout();
             Pump();
         }

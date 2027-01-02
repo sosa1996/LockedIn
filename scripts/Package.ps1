@@ -27,7 +27,7 @@ function New-LockedInArchive([string]$Name,[string[]]$Paths,[switch]$Portable) {
         try {
             foreach ($path in $Paths) {
                 $base = if ($path -in 'LockedIn.exe','lockedin-update.json') { $Release } else { $root }
-                $level = if ($path -eq 'lockedin-update.json') { [IO.Compression.CompressionLevel]::NoCompression } else { [IO.Compression.CompressionLevel]::Optimal }
+                $level = if ($path -eq 'lockedin-update.json') { [IO.Compression.CompressionLevel]::NoCompression } else { [IO.Compression.CompressionLevel]::SmallestSize }
                 $entry = $zip.CreateEntry($path,$level)
                 $entry.LastWriteTime = [DateTimeOffset]::new(2026,1,1,0,0,0,[TimeSpan]::Zero)
                 $stream = $entry.Open()
@@ -52,7 +52,9 @@ function New-LockedInArchive([string]$Name,[string[]]$Paths,[switch]$Portable) {
         Write-Host "PASS verified $($Paths.Count) files in $Name"
     } finally { $verify.Dispose() }
 }
-$portable = @('LockedIn.exe','README.md') + @($files | Where-Object { $_ -like 'docs/*' })
+# Help and license notices are already embedded in the app. Keep the small
+# signed record first so 1.0.1 can validate the installer from a range request.
+$portable = @('LockedIn.exe')
 $artifacts = @('LockedIn.exe','LockedInSetup.exe','LockedIn-win-x64.zip','LockedIn-source.zip')
 $manifest = Join-Path $Release 'lockedin-update.json'
 if ($SignUpdate) {

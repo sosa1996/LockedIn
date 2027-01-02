@@ -210,36 +210,78 @@ internal static class DesktopIntegration
     }
 }
 
+internal enum UpdateAction { Automatic, Check, Install }
+
+internal sealed record UpdateOffer(string Source, ReleaseInfo Info, GitHubPackage? Remote);
+
+// Discovery and staging are separate. A manual check never downloads the installer.
+internal interface IUpdateChannel
+{
+    Task<UpdateOffer?> Find(string source, CancellationToken ct);
+    Task<string> Stage(UpdateOffer offer, CancellationToken ct, IProgress<int> progress);
+}
+
+internal sealed class SignedUpdateChannel : IUpdateChannel
+{
+    public async Task<UpdateOffer?> Find(string source, CancellationToken ct)
+    {
+        if (source.Length != 0)
+        {
+            var local = await Task.Run(() => DesktopIntegration.Inspect(source), ct).ConfigureAwait(false);
+            return local == null ? null : new(source, local, null);
+        }
+        using var key = DesktopIntegration.UpdateKey();
+        var remote = await GitHubUpdates.Latest(GitHubUpdates.Client, DesktopIntegration.Current, key, ct).ConfigureAwait(false);
+        return remote == null ? null : new(source, remote.Info, remote);
+    }
+
+    public Task<string> Stage(UpdateOffer offer, CancellationToken ct, IProgress<int> progress) =>
+        offer.Remote is { } remote
+            ? GitHubUpdates.Download(GitHubUpdates.Client, remote, DesktopIntegration.Packages, ct, progress)
+            : DesktopIntegration.StageLocal(offer.Source, offer.Info, ct, progress);
+}
+
 public sealed partial class MainWindow
 {
+    internal IUpdateChannel UpdateChannel { get; init; } = new SignedUpdateChannel();
     (string File, ReleaseInfo Info)? readyUpdate;
+    UpdateOffer? availableUpdate;
     CancellationTokenSource? updateJob;
     event Action? UpdateStatusChanged;
     string updateSource = "";
     string updateStatus = "";
     int updateProgress = -1;
-    bool updateError;
+    bool updateError, automaticJob;
     const int UpdateDay = 24 * 60 * 60;
-    static string UpdateId => DesktopIntegration.Current + (DesktopIntegration.Installed ? "-installed" : "-portable");
-    long LastCheck => vault.Get<long>("github-update", UpdateId);
+    // A new version should not reset the daily throttle on its first launch.
+    static string ChannelId => DesktopIntegration.Installed ? "installed" : "portable";
+    static string UpdateId(string path) => ChannelId + (path.Length == 0 ? "" :
+        "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(path.ToUpperInvariant()))));
+    internal long LastCheck(string path)
+    {
+        var stamp = vault.Get<long>("github-update", UpdateId(path));
+        // 1.0.1 stored the check against the running version.
+        return stamp == 0 && path.Length == 0 ? vault.Get<long>("github-update", "1.0.1-" + ChannelId) : stamp;
+    }
 
     internal static long NextCheck(Preferences prefs, long last, long now)
     {
         if (!prefs.CheckUpdates || prefs.Offline && string.IsNullOrEmpty(prefs.UpdateFolder))
             return long.MaxValue;
-        if (string.IsNullOrEmpty(prefs.UpdateFolder) && last > 0 && last <= now)
+        if (last > 0 && last <= now)
             return Math.Max(now + 12, last + UpdateDay);
         return now + 12;
     }
     void ScheduleUpdates()
     {
-        nextUpdate = TestMode || readyUpdate != null || updateJob != null ? long.MaxValue : NextCheck(prefs, LastCheck, Now);
+        nextUpdate = TestMode || readyUpdate != null || updateJob != null || !prefs.CheckUpdates
+            ? long.MaxValue : NextCheck(prefs, LastCheck(prefs.UpdateFolder), Now);
     }
     void UpdatePreferencesChanged(bool disabled)
     {
-        // Saving the same folder just used for a manual check must not discard
-        // the user's confirmed download. A different source invalidates it.
-        if (disabled || !string.Equals(updateSource, prefs.UpdateFolder, StringComparison.OrdinalIgnoreCase))
+        // Turning off automatic updates cancels unattended work. An update
+        // explicitly requested with the Update button can still finish.
+        if (disabled && automaticJob || !string.Equals(updateSource, prefs.UpdateFolder, StringComparison.OrdinalIgnoreCase))
             CancelUpdate();
         ScheduleUpdates();
     }
@@ -254,61 +296,72 @@ public sealed partial class MainWindow
     {
         updateJob?.Cancel();
         readyUpdate = null;
+        availableUpdate = null;
         nextUpdate = Now + UpdateDay;
-        if (defer && updateSource == "") vault.Put("github-update", UpdateId, Now);
+        if (defer) vault.Put("github-update", UpdateId(updateSource), Now);
         UpdateStatus("");
     }
-    async Task CheckPackageAsync(Window? owner, string path)
+
+    internal async Task CheckPackageAsync(string path, UpdateAction action)
     {
-        bool manual = owner != null;
-        bool online = string.IsNullOrEmpty(path);
-        if (closing || updateJob != null || readyUpdate != null ||
-            !manual && (!prefs.CheckUpdates || TestMode) || online && prefs.Offline)
+        bool automatic = action == UpdateAction.Automatic;
+        bool online = path.Length == 0;
+        if (closing || updateJob != null || readyUpdate != null) return;
+        if (online && prefs.Offline || automatic && (!prefs.CheckUpdates || path != prefs.UpdateFolder ||
+            TestMode && UpdateChannel is SignedUpdateChannel))
         {
             ScheduleUpdates();
             return;
         }
+        if (automatic)
+        {
+            var last = LastCheck(path);
+            if (last > 0 && last <= Now && Now - last < UpdateDay)
+            {
+                ScheduleUpdates();
+                return;
+            }
+        }
+        var offer = availableUpdate;
+        if (action == UpdateAction.Install &&
+            (offer == null || !string.Equals(offer.Source, path, StringComparison.OrdinalIgnoreCase))) return;
 
         using var job = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var ct = job.Token;
         updateJob = job;
+        automaticJob = automatic;
         updateSource = path;
         nextUpdate = long.MaxValue;
-        UpdateStatus(L("Checking for updates…", "جارٍ البحث عن تحديثات…"));
+        availableUpdate = null;
         try
         {
-            job.CancelAfter(TimeSpan.FromSeconds(50));
-            GitHubPackage? package = null;
-            ReleaseInfo? info;
-            if (online)
+            if (action != UpdateAction.Install)
             {
-                using var key = DesktopIntegration.UpdateKey();
-                package = await GitHubUpdates.Latest(GitHubUpdates.Client, DesktopIntegration.Current, key, ct);
-                info = package?.Info;
+                // Persist the daily attempt before the request so sleep, restart
+                // and slow or unavailable providers cannot trigger a retry loop.
+                vault.Put("github-update", UpdateId(path), Now);
+                UpdateStatus(L("Checking for updates…", "جارٍ البحث عن تحديثات…"));
+                job.CancelAfter(TimeSpan.FromSeconds(50));
+                offer = await UpdateChannel.Find(path, ct);
+                ct.ThrowIfCancellationRequested();
+                if (closing) return;
+                if (offer == null)
+                {
+                    UpdateStatus(online ? L("You’re up to date.", "لديك أحدث إصدار.") :
+                        L("No newer release in this folder.", "لا يوجد إصدار أحدث في هذا المجلد."));
+                    return;
+                }
+                if (!automatic)
+                {
+                    availableUpdate = offer;
+                    UpdateStatus(L($"Version {offer.Info.Version} is available. Select Update to install it on exit.",
+                        $"الإصدار {offer.Info.Version} متاح. اختر تحديث لتثبيته عند الخروج."));
+                    return;
+                }
             }
-            else info = await Task.Run(() => DesktopIntegration.Inspect(path), ct);
-            ct.ThrowIfCancellationRequested();
-            if (closing) return;
-            if (info == null)
-            {
-                if (online) vault.Put("github-update", UpdateId, Now);
-                nextUpdate = Now + UpdateDay;
-                UpdateStatus(online ? L("You’re up to date.", "لديك أحدث إصدار.") :
-                    L("No newer release in this folder.", "لا يوجد إصدار أحدث في هذا المجلد."));
-                return;
-            }
-            job.CancelAfter(Timeout.Infinite);
-            if (owner != null && (!owner.IsVisible || !Dialogs.Confirm(owner, "LockedIn " + info.Version,
-                L("Download this verified update and apply it when you exit LockedIn?",
-                    "هل تريد تنزيل هذا التحديث الموثّق وتطبيقه عند الخروج من LockedIn؟"))))
-            {
-                if (online) vault.Put("github-update", UpdateId, Now);
-                nextUpdate = Now + UpdateDay;
-                UpdateStatus(L($"Version {info.Version} is available.", $"الإصدار {info.Version} متاح."));
-                return;
-            }
-            ct.ThrowIfCancellationRequested();
+            if (offer == null || automatic && !prefs.CheckUpdates) return;
             job.CancelAfter(TimeSpan.FromMinutes(15));
+            var info = offer.Info;
             string downloading = L($"Downloading version {info.Version}", $"جارٍ تنزيل الإصدار {info.Version}");
             UpdateStatus(downloading, 0);
             var progress = new Progress<int>(value =>
@@ -316,21 +369,17 @@ public sealed partial class MainWindow
                 if (updateJob == job && !ct.IsCancellationRequested && !closing && readyUpdate == null)
                     UpdateStatus(downloading, value);
             });
-            string staged = await Task.Run(() => package == null
-                ? DesktopIntegration.StageLocal(path, info, ct, progress)
-                : GitHubUpdates.Download(GitHubUpdates.Client, package, DesktopIntegration.Packages, ct, progress), ct);
+            string staged = await Task.Run(() => UpdateChannel.Stage(offer, ct, progress), ct);
             ct.ThrowIfCancellationRequested();
-            if (closing) return;
+            if (closing || automatic && !prefs.CheckUpdates) return;
             readyUpdate = (staged, info);
             UpdateStatus(L($"Version {info.Version} is ready. It will install when you exit LockedIn.",
                 $"الإصدار {info.Version} جاهز. سيُثبت عند خروجك من LockedIn."));
-            if (!manual) Toast(updateStatus);
+            if (automatic) Toast(updateStatus);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            if (closing) return;
-            if (job.IsCancellationRequested && updateStatus == "") return;
-            nextUpdate = Now + 3600;
+            if (closing || job.IsCancellationRequested && updateStatus == "") return;
             string reason = ex is JsonException or KeyNotFoundException or InvalidDataException or CryptographicException
                 ? L("Couldn’t verify the update. Your version is unchanged.", "تعذّر التحقق من التحديث. لم يتغير الإصدار.")
                 : Problems.Describe(ex);
@@ -341,7 +390,7 @@ public sealed partial class MainWindow
             updateJob = null;
             if (!closing)
             {
-                if (nextUpdate == long.MaxValue && readyUpdate == null) ScheduleUpdates();
+                ScheduleUpdates();
                 UpdateStatusChanged?.Invoke();
             }
         }
@@ -360,19 +409,34 @@ public sealed partial class MainWindow
                 Tick(L("Minimize to the notification area", "تصغير إلى منطقة الإعلام"), edit.Tray, v => edit.Tray = v),
                 Note(L("Closing the last window stops background mail and reminders. Minimize to keep them running.",
                     "يتوقف البريد والتذكير في الخلفية عند إغلاق آخر نافذة. صغّرها لإبقاء التطبيق قيد التشغيل.")));
-            Section(L("Application updates", "تحديثات التطبيق"));
+            Add(ActionButton(L("About and updates", "حول التطبيق والتحديثات"), () => ShowSection("info"), "\uE946"));
+        }
+
+        void InfoPage()
+        {
             var version = L($"Version {DesktopIntegration.Current}", $"الإصدار {DesktopIntegration.Current}");
             var kind = DesktopIntegration.Installed ? L("Installed", "مثبّت") : L("Portable", "محمول");
-            var label = Txt("LockedIn   ·   " + version + "   ·   " + kind, 14, "Text", true, true);
+            var brand = H();
+            var logo = new Image { Width = 46, Height = 46, Source = new BitmapImage(
+                new Uri("pack://application:,,,/LockedIn;component/Assets/LockedIn.png")) };
+            brand.Children.Add(logo.Space(0, 0, 14, 0));
+            brand.Children.Add(V(Txt("LockedIn", 21, "Text", true),
+                Txt(version + "   ·   " + kind + "   ·   Windows x64", 13, "Muted", false, true)));
+            Add(brand.Space(0, 4, 0, 14));
+            Section(L("Application updates", "تحديثات التطبيق"));
             var status = Note("");
             var progress = new ProgressBar { Minimum = 0, Maximum = 100, Height = 4, Margin = new Thickness(0, 2, 0, 8) };
-            var check = ActionButton(L("Check for updates", "التحقق من التحديثات"),
-                () => _ = parent.CheckPackageAsync(this, edit.UpdateFolder), SyncIcon, true);
+            bool OfferMatches() => parent.availableUpdate is { } offer &&
+                string.Equals(offer.Source, edit.UpdateFolder, StringComparison.OrdinalIgnoreCase);
+            string checkLabel = L("Check for updates", "التحقق من التحديثات");
+            var check = ActionButton(checkLabel,
+                () => _ = parent.CheckPackageAsync(edit.UpdateFolder, OfferMatches() ? UpdateAction.Install : UpdateAction.Check), SyncIcon, true);
+            bool showingUpdate = false;
             var cancel = ActionButton(L("Cancel update", "إلغاء التحديث"), () => parent.CancelUpdate(defer: true), "\uE711");
             var controls = new WrapPanel();
             controls.Children.Add(check);
             controls.Children.Add(cancel);
-            Add(Card(V(label, status, progress, controls), 9, 16, "Canvas").Space(0, 7, 0, 12));
+            Add(Card(V(status, progress, controls), 9, 16, "Canvas").Space(0, 7, 0, 12));
 
             var automatic = Tick(L("Update LockedIn automatically", "تحديث LockedIn تلقائيًا"), edit.CheckUpdates,
                 v => { edit.CheckUpdates = v; RefreshUpdates(); });
@@ -390,13 +454,13 @@ public sealed partial class MainWindow
             string IdleStatus()
             {
                 if (useUpdateFolder) return L("Check for a signed release in your folder.", "ابحث عن إصدار موقّع في مجلدك.");
-                long last = parent.LastCheck;
+                long last = parent.LastCheck("");
                 return last > 0 && last <= Now ? L("Last checked ", "آخر تحقق ") + When(last) :
                     L("Updates come from the official GitHub releases.", "التحديثات من الإصدارات الرسمية على GitHub.");
             }
             void Display()
             {
-                if (selected != "startup") return;
+                if (selected != "info") return;
                 bool busy = parent.updateJob != null;
                 bool staged = parent.readyUpdate != null;
                 bool local = useUpdateFolder;
@@ -415,6 +479,14 @@ public sealed partial class MainWindow
                     status.Text += $"   {parent.updateProgress}%";
                 }
                 check.ShowIf(!busy && !staged);
+                bool offer = !empty && OfferMatches();
+                if (showingUpdate != offer)
+                {
+                    showingUpdate = offer;
+                    string label = offer ? L("Update", "تحديث") : checkLabel;
+                    check.Named(label);
+                    check.Content = H(Icon(offer ? "\uE896" : SyncIcon, 16).Space(0, 0, 8, 0), Txt(label, 14, null, true));
+                }
                 check.IsEnabled = !offline && !empty;
                 cancel.ShowIf(busy || staged);
                 folder.ShowIf(local);
@@ -424,8 +496,8 @@ public sealed partial class MainWindow
                     : local
                     ? L("Check this folder daily instead of GitHub. Use the signed release files from the publisher.",
                         "تحقق من هذا المجلد يوميًا بدلًا من GitHub. استخدم ملفات الإصدار الموقّعة من الناشر.")
-                    : L("Check GitHub daily and download signed updates in the background. Changes apply the next time you exit.",
-                        "التحقق من GitHub يوميًا وتنزيل التحديثات الموقّعة في الخلفية. تُطبّق التغييرات عند الخروج من التطبيق.");
+                    : L("Check once every 24 hours, including when you open or resume LockedIn. Updates install on exit. You can check anytime.",
+                        "يتحقق التطبيق مرة كل 24 ساعة، بما في ذلك عند التشغيل أو الاستئناف. تُثبّت التحديثات عند الخروج ويمكنك التحقق يدويًا في أي وقت.");
             }
             path.TextChanged += (_, _) => { if (useUpdateFolder) edit.UpdateFolder = path.Text.Trim(); Display(); };
             var custom = Tick(L("Use a local update folder", "استخدام مجلد تحديث محلي"), useUpdateFolder, value =>
@@ -442,6 +514,7 @@ public sealed partial class MainWindow
             });
             refreshUpdates = Display;
             Display();
+            Add(ActionButton(L("Licenses", "التراخيص"), parent.Notices, "\uE8A5"));
         }
     }
 }

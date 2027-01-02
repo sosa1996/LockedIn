@@ -5,9 +5,11 @@ using System.Net.Http;
 using System.Text;
 using System.Text.Json;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace LockedIn.Tests;
@@ -130,6 +132,8 @@ internal static partial class Program
 
     static void BulkChecks()
     {
+        ServerScrollChecks();
+        DeepRefreshChecks();
         string dir = Path.Combine(Root, "bulk");
         using (var db = new Vault(dir))
         {
@@ -153,8 +157,14 @@ internal static partial class Program
         Await(w.CurrentQuery);
         Await(w.CurrentReading);
         Check(w.Selected?.Id == latest, "a slow refresh cannot reverse the latest mail click");
-        w.Reload(more: true);
+        var scroll = Controls<ScrollViewer>(w.messages).First();
+        Check(w.rows.Count == 150 && scroll.ScrollableHeight > 0, "only the first page is built at startup");
+        scroll.ScrollToBottom();
+        Pump();
         Await(w.CurrentQuery);
+        Check(w.rows.Count == 210 && w.rows.DistinctBy(x => x.Id).Count() == 210 &&
+            w.Selected?.Id == latest && scroll.VerticalOffset > 0,
+            "scrolling appends the next search page once, preserving the viewport and selection");
         w.messages.SelectedIndex = 172;
         long pageTwo = w.Selected!.Id;
         Await(w.CurrentReading);
@@ -195,6 +205,129 @@ internal static partial class Program
             "a selection of read messages offers Mark unread across all matching pages");
         w.Close();
         Pump();
+    }
+
+    static void ServerScrollChecks()
+    {
+        string dir = Path.Combine(Root, "history-scroll");
+        var account = new Account { Email = "local@example.invalid", Provider = Provider.Google };
+        var last = DateTimeOffset.UtcNow.AddMonths(-5);
+        using (var db = new Vault(dir))
+        {
+            db.Save(new Preferences { Offline = false, ReadDelay = -1, Focused = false, Arabic = false });
+            db.SaveAccount(account, new());
+            db.Atomic(() =>
+            {
+                for (int i = 0; i < 60; i++)
+                    db.Store(new Letter { Account = account.Id, Subject = "Row " + i, Date = last.AddMinutes(59 - i) },
+                        "body", Message("Test"));
+            });
+        }
+        int calls = 0;
+        int shortRequests = 0;
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelled = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        MainWindow w = null!;
+        async Task<SyncResult?> Older(Account a, string folder, long before, CancellationToken token)
+        {
+            if (folder == Folders.Sent)
+            {
+                Interlocked.Increment(ref shortRequests);
+                w.vault.Store(new Letter { Account = a.Id, Folder = folder, Subject = "Earlier reply", Date = last.AddMonths(-2) },
+                    "body", Message("Earlier reply"));
+                MailCache.Save(w.vault, a.Id, folder, new(before, Done: true));
+                return new(a.Id, 1, 0, false, [], Words.Now);
+            }
+            if (a.Id != account.Id || folder != Folders.Inbox || before > last.ToUnixTimeSeconds() + 1)
+                throw new InvalidOperationException("Invalid older mail request");
+            int n = Interlocked.Increment(ref calls);
+            if (n == 1) return new(a.Id, 0, 0, true, [], Words.Now);
+            if (n == 2)
+            {
+                w.vault.Store(new Letter { Account = a.Id, Subject = "Previous mail", Date = last.AddMonths(-2) },
+                    "body", Message("Earlier"));
+                return new(a.Id, 1, 0, true, [], Words.Now);
+            }
+            started.TrySetResult();
+            try { await Task.Delay(Timeout.Infinite, token); }
+            finally { cancelled.TrySetResult(); }
+            return null;
+        }
+        w = Invisible(new MainWindow(dir, true) { HistoryReader = Older });
+        try
+        {
+            Await(w.CurrentQuery);
+            w.OpenFolder(account.Id, Folders.Inbox);
+            Await(w.CurrentQuery);
+            w.messages.SelectedIndex = 2;
+            Await(w.CurrentReading);
+            long opened = w.Selected!.Id;
+            var view = Controls<ScrollViewer>(w.messages).First();
+            view.ScrollToBottom();
+            Pump();
+            Await(w.CurrentQuery);
+            Check(calls == 2 && w.rows.Count == 61 && w.rows[^1].Subject == "Previous mail" &&
+                w.Selected?.Id == opened && view.VerticalOffset > 0,
+                "a scroll reaches server history, skips an overlapping page and keeps the open message");
+            Press(Named<Button>(w, "Load older mail"));
+            Await(started.Task);
+            var pending = w.CurrentQuery;
+            w.OpenFolder(account.Id, Folders.Sent);
+            Await(cancelled.Task);
+            Await(pending);
+            Await(w.CurrentQuery);
+            Check(calls == 3 && w.rows.Count == 0 && Named<Button>(w, "Load older mail").IsEnabled,
+                "changing folders cancels the older page without leaving the next folder busy");
+            w.vault.Store(new Letter { Account = account.Id, Folder = Folders.Sent, Subject = "Recent reply" },
+                "body", Message("Recent reply"));
+            w.Reload();
+            Await(w.CurrentQuery);
+            w.messages.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, Environment.TickCount, -120)
+                { RoutedEvent = UIElement.PreviewMouseWheelEvent });
+            Await(w.CurrentQuery);
+            Check(shortRequests == 1 && w.rows.Count == 2 && w.rows[1].Subject == "Earlier reply",
+                "scrolling down loads an older page even in a folder shorter than the viewport");
+            w.prefs.Offline = true;
+            w.OpenFolder(account.Id, Folders.Inbox);
+            Await(w.CurrentQuery);
+            Controls<ScrollViewer>(w.messages).First().ScrollToBottom();
+            Pump();
+            Check(calls == 3 && w.rows.Count == 61, "offline scrolling reuses the saved page without any provider call");
+        }
+        finally { w.Close(); Pump(); }
+    }
+
+    static void DeepRefreshChecks()
+    {
+        var dir = Path.Combine(Root, "deep-refresh");
+        using (var db = new Vault(dir))
+        {
+            db.Save(new Preferences { Offline = true, ReadDelay = -1, Threads = false, Focused = false });
+            var time = DateTimeOffset.UtcNow;
+            var body = Message("Offline");
+            db.Atomic(() =>
+            {
+                for (int i = 0; i < 2100; i++)
+                    db.Store(new Letter { Date = time.AddMinutes(-i), Subject = "Message " + i }, "mail", body);
+            });
+        }
+        var w = Invisible(new MainWindow(dir, true));
+        try
+        {
+            Await(w.CurrentQuery);
+            for (int i = 1; i < 14; i++) { w.Reload(more: true); Await(w.CurrentQuery); }
+            Check(w.rows.Count == 2100 && w.rows.DistinctBy(m => m.Id).Count() == 2100,
+                "scrolling through 2,100 letters loads each one exactly once");
+            w.messages.SelectedIndex = 2099;
+            Await(w.CurrentReading);
+            long id = w.Selected!.Id;
+            w.vault.Store(new Letter { Date = DateTimeOffset.UtcNow.AddMinutes(1), Subject = "New mail" }, "", Message("New"));
+            w.Reload(id);
+            Await(w.CurrentQuery);
+            Check(w.Selected?.Id == id && w.rows.Count == 2101 && w.rows[0].Subject == "New mail",
+                "mail arriving above a deep selection does not displace the open letter on refresh");
+        }
+        finally { w.Close(); Pump(); }
     }
 
     static void InboxDataChecks()

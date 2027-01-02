@@ -77,14 +77,21 @@ public sealed partial class Vault : IDisposable
             if (!string.Equals(cipher, "chacha20", StringComparison.OrdinalIgnoreCase))
                 throw new CryptographicException("Unexpected encryption provider");
             Run("PRAGMA temp_store=MEMORY; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON; PRAGMA cache_size=-8192; PRAGMA busy_timeout=5000;");
-            if (Value<long>("PRAGMA user_version") > 2)
+            long schema = Value<long>("PRAGMA user_version");
+            if (schema > 3)
                 throw new UserProblem(L("This profile requires a newer version of LockedIn.", "يتطلب هذا الملف إصدارًا أحدث."));
-            Atomic(() =>
-            {
-                Run(Schema);
-                if (Value<long>("SELECT COUNT(*) FROM pragma_table_info('pending') WHERE name='source'") == 0)
-                    Run("ALTER TABLE pending ADD COLUMN source TEXT NOT NULL DEFAULT ''");
-            });
+            // Never re-run DDL or rewrite the schema version during an ordinary
+            // launch. Existing MIME is already valid with the zero default.
+            if (schema < 3)
+                Atomic(() =>
+                {
+                    Run(Schema);
+                    if (Value<long>("SELECT COUNT(*) FROM pragma_table_info('pending') WHERE name='source'") == 0)
+                        Run("ALTER TABLE pending ADD COLUMN source TEXT NOT NULL DEFAULT ''");
+                    if (Value<long>("SELECT COUNT(*) FROM pragma_table_info('bodies') WHERE name='raw_bytes'") == 0)
+                        Run("ALTER TABLE bodies ADD COLUMN raw_bytes INTEGER NOT NULL DEFAULT 0");
+                    Run("PRAGMA user_version=3");
+                });
             if (!setupOnly)
                 Run("UPDATE letters SET delivery=3,error=@0 WHERE delivery=2", L("Delivery interrupted. Check Sent Items before retrying.", "توقف الإرسال. راجع العناصر المرسلة قبل المحاولة مجددًا."));
         }
@@ -117,7 +124,8 @@ public sealed partial class Vault : IDisposable
         CREATE INDEX IF NOT EXISTS ix_reminder ON letters(reminder) WHERE reminder>0;
         CREATE INDEX IF NOT EXISTS ix_snooze ON letters(snooze) WHERE snooze>0;
         CREATE TABLE IF NOT EXISTS bodies(
-            id INTEGER PRIMARY KEY REFERENCES letters(id) ON DELETE CASCADE,raw BLOB,compose BLOB);
+            id INTEGER PRIMARY KEY REFERENCES letters(id) ON DELETE CASCADE,raw BLOB,compose BLOB,
+            raw_bytes INTEGER NOT NULL DEFAULT 0);
         CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(sender,recipients,subject,body,tokenize='unicode61 remove_diacritics 2',prefix='2 3');
         CREATE TRIGGER IF NOT EXISTS del_search AFTER DELETE ON letters BEGIN
             DELETE FROM search WHERE rowid=old.id;
@@ -132,7 +140,6 @@ public sealed partial class Vault : IDisposable
         CREATE INDEX IF NOT EXISTS ix_labels ON labels(folder,letter);
         CREATE TABLE IF NOT EXISTS rescanning(
             letter INTEGER PRIMARY KEY REFERENCES letters(id) ON DELETE CASCADE);
-        PRAGMA user_version=2;
         """;
 
     SqliteCommand Cmd(string sql, params object?[] args)
@@ -235,6 +242,7 @@ public sealed partial class Vault : IDisposable
     public Preferences LoadPreferences()
     {
         var prefs = Get<Preferences>("profile", "ui") ?? new();
+        prefs.UpdateFolder ??= "";
         if (!prefs.ReadDelayConfigured && prefs.ReadDelay == 2) prefs.ReadDelay = 0;
         // Earlier versions had only a local folder switch. Preserve configured
         // folders and every explicit choice made since online checks shipped.

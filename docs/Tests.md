@@ -1,5 +1,16 @@
 # Verification record
 
+## Windows 1.0.2
+
+The 606 Windows checks include a 100,000-message encrypted inbox and a migration from the 1.0.1 cache.
+The tests compare message bytes after compression, exercise overlapping pages and switch folders while mail is loading.
+Scrolling tests cover folders shorter than the window and an open message deep in a 2,100-message folder when new mail arrives.
+Microsoft and Google use simulated responses and IMAP uses a local TLS server.
+
+The update tests cover default settings, saved opt-outs, launch and resume throttling, manual checks and canceling a download in progress.
+Both English and Arabic views use isolated profiles.
+See the [timings and memory measurements](Performance.md).
+
 ## Windows 1.0.1
 
 The Windows and Rust versions now match the public release number.

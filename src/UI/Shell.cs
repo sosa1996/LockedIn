@@ -41,7 +41,7 @@ public sealed partial class MainWindow
             resizeDelay.Stop();
             if (!shellReady)
                 return;
-            DrawRibbon();
+            if (Math.Abs(ribbonWidth - WorkspaceWidth) >= 1) DrawRibbon();
             if (layoutBand != LayoutBand)
                 DrawPage();
         };
@@ -53,10 +53,10 @@ public sealed partial class MainWindow
     }
     partial void RefreshShell()
     {
+        if (shellReady) accounts = vault.Accounts();
         shellReady = false;
         suggestions.IsOpen = false;
         FlowDirection = Direction;
-        accounts = vault.Accounts();
         layoutBand = LayoutBand;
         host = Rows(46, -2);
         host.SetResourceReference(Panel.BackgroundProperty, "Canvas");

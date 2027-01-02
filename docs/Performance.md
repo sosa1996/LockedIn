@@ -1,6 +1,33 @@
 # Inbox performance on Windows x64
 
-LockedIn 1.7.3 • 30 December 2026 UTC
+## Windows 1.0.2
+
+Five runs used the same ReadyToRun build settings, an offscreen window and 1,800 generated messages on one PC.
+The benchmark waits for each operation to complete through WPF events.
+Earlier polling measurements included Windows timer delays and are kept separately below.
+
+| Median time | 1.0.1 | 1.0.2 |
+| --- | ---: | ---: |
+| Open the window, switch to the inbox and read the first message | 583.54 ms | 557.97 ms |
+| Open an individual message | 9.55 ms | 9.47 ms |
+
+In a separate encrypted cache with 100,000 messages, fetching 150 conversations after the last visible row took a median 0.84 ms.
+Skipping 33,000 conversations to fetch the same page took 72.92 ms.
+These are database query times, separate from painting the window and downloading mail.
+
+After a focus cycle, the private working set was 46.9 MiB while idle with the window active and 2.0 MiB after focus moved away.
+The corresponding private commit figures were 90.2 and 90.0 MiB.
+Windows can bring those pages back as soon as they are needed.
+
+The app uses WPF and the Windows shell for tray commands.
+Setup uses [Windows compression](https://learn.microsoft.com/en-us/windows/win32/api/wofapi/nf-wofapi-wofsetfiledatalocation) on the staged executable where supported.
+On the test PC, the installed program files used 62.8 MB on disk, down from 177.7 MB with 1.0.1.
+An upgrade of an existing portable copy used 62.7 MB after file replacement.
+These numbers exclude mailbox data.
+Unsupported volumes keep the ordinary executable.
+Extracting the portable ZIP directly also gives you an ordinary executable of about 154 MB.
+
+## Earlier internal build 1.7.3
 
 ## What the figures mean
 

@@ -136,6 +136,7 @@ public sealed partial class ProtocolMail
         foreach (var (name, f) in folders.OrderBy(x => x.Key == Folders.Inbox ? 0 : x.Key == Folders.Sent ? 1 : 2))
         {
             ct.ThrowIfCancellationRequested();
+            if (batch.OlderFolder != null && name != batch.OlderFolder) continue;
             if (fetched >= batch.Limit)
             {
                 batch.More = true;
@@ -144,12 +145,82 @@ public sealed partial class ProtocolMail
             if (!f.IsOpen)
                 await f.OpenAsync(FolderAccess.ReadOnly, ct);
             string key = "imap:" + f.FullName + ":" + f.UidValidity + ":";
+            MailCache.CheckUidValidity(Db, A.Id, name, f.UidValidity);
             if (f.Count == 0)
             {
+                if (batch.OlderFolder != null)
+                {
+                    batch.OlderCursor(batch.OlderPage with { Done = true, UidValidity = f.UidValidity });
+                    return;
+                }
                 batch.Changes += Db.Run("DELETE FROM letters WHERE account=@0 AND rf=@1 AND remote<>'' AND NOT EXISTS(SELECT 1 FROM pending WHERE letter=letters.id)", A.Id, f.FullName);
                 continue;
             }
-            const MessageSummaryItems items = MessageSummaryItems.UniqueId | MessageSummaryItems.Flags | MessageSummaryItems.Size;
+            const MessageSummaryItems items = MessageSummaryItems.UniqueId | MessageSummaryItems.Flags |
+                MessageSummaryItems.Size | MessageSummaryItems.InternalDate;
+            async Task Fetch(IEnumerable<IMessageSummary> set)
+            {
+                foreach (var s in set)
+                {
+                    await batch.CheckOutbox(this, ct);
+                    if (!s.UniqueId.IsValid || s.Flags == null)
+                        continue;
+                    string remote = UidKey(f.UidValidity, s.UniqueId.Id);
+                    if (s.Flags.Value.HasFlag(MessageFlags.Deleted))
+                    {
+                        batch.Changes += Db.RemoteGone(A.Id, f.FullName, remote);
+                        continue;
+                    }
+                    bool seen = s.Flags.Value.HasFlag(MessageFlags.Seen), flag = s.Flags.Value.HasFlag(MessageFlags.Flagged);
+                    if (batch.Known(name, f.FullName, remote, seen, flag))
+                        continue;
+                    if (batch.OlderFolder == null && s.InternalDate is { } date &&
+                        date.ToUnixTimeSeconds() < batch.RecentSince) continue;
+                    string skip = key + "skipped:" + remote;
+                    if (Db.Cursor(A.Id, skip) == "1")
+                        continue;
+                    try
+                    {
+                        if (s.Size is > FileSafety.MaxMessage)
+                            throw TooLarge();
+                        using var stream = await f.GetStreamAsync(s.UniqueId, ct);
+                        batch.Receive(await Limited(stream, ct), name, f.FullName, remote, seen, flag, received: s.InternalDate);
+                        fetched++;
+                    }
+                    catch (Exception ex) when (ex is FormatException or UserProblem or MessageNotFoundException)
+                    {
+                        // A UID is immutable for a given UIDVALIDITY. Avoid fetching the
+                        // same oversized or invalid message at every poll.
+                        if (ex is not MessageNotFoundException)
+                            Db.Cursor(A.Id, skip, "1");
+                        batch.Problem(ex);
+                    }
+                }
+            }
+
+            if (batch.OlderFolder != null)
+            {
+                var page = batch.OlderPage;
+                if (page.Done) return;
+                // IMAP BEFORE has day precision. Overlap the boundary day and
+                // rely on UIDVALIDITY and UID to avoid a duplicate body fetch.
+                DateTime before = DateTimeOffset.FromUnixTimeSeconds(page.Before).UtcDateTime.Date.AddDays(1);
+                SearchQuery range = SearchQuery.DeliveredBefore(before).And(SearchQuery.NotDeleted);
+                if (page.Next.Split(':') is [var valid, var lastUid] &&
+                    uint.TryParse(valid, out uint epoch) && epoch == f.UidValidity && uint.TryParse(lastUid, out uint stop) && stop > 1)
+                    range = range.And(SearchQuery.Uids(new UniqueIdRange(new UniqueId(1), new UniqueId(stop - 1))));
+                var found = await f.SearchAsync(range, ct);
+                var pageIds = found.Where(uid => uid.IsValid).OrderByDescending(uid => uid.Id).Take(batch.Limit).ToList();
+                if (pageIds.Count > 0)
+                    await Fetch(await f.FetchAsync(pageIds, new FetchRequest(items), ct));
+                ct.ThrowIfCancellationRequested();
+                batch.OlderCursor(page with {
+                    UidValidity = f.UidValidity,
+                    Next = pageIds.Count == 0 ? "" : UidKey(f.UidValidity, pageIds[^1].Id),
+                    Done = pageIds.Count == 0 || found.Count <= pageIds.Count || pageIds[^1].Id <= 1
+                });
+                return;
+            }
             int amount = Math.Min(batch.Limit - fetched, f.Count);
             int head = Math.Max(0, f.Count - amount);
             var top = await f.FetchAsync(head, -1, new FetchRequest(items), ct);
@@ -179,49 +250,16 @@ public sealed partial class ProtocolMail
                 low = head;
             else
                 low = Math.Min(low, head);
-            async Task Fetch(IEnumerable<IMessageSummary> set)
-            {
-                foreach (var s in set)
-                {
-                    await batch.CheckOutbox(this, ct);
-                    if (!s.UniqueId.IsValid || s.Flags == null)
-                        continue;
-                    string remote = UidKey(f.UidValidity, s.UniqueId.Id);
-                    if (s.Flags.Value.HasFlag(MessageFlags.Deleted))
-                    {
-                        batch.Changes += Db.RemoteGone(A.Id, f.FullName, remote);
-                        continue;
-                    }
-                    bool seen = s.Flags.Value.HasFlag(MessageFlags.Seen), flag = s.Flags.Value.HasFlag(MessageFlags.Flagged);
-                    if (batch.Known(name, f.FullName, remote, seen, flag))
-                        continue;
-                    string skip = key + "skipped:" + remote;
-                    if (Db.Cursor(A.Id, skip) == "1")
-                        continue;
-                    try
-                    {
-                        if (s.Size is > FileSafety.MaxMessage)
-                            throw TooLarge();
-                        using var stream = await f.GetStreamAsync(s.UniqueId, ct);
-                        batch.Receive(await Limited(stream, ct), name, f.FullName, remote, seen, flag);
-                        fetched++;
-                    }
-                    catch (Exception ex) when (ex is FormatException or UserProblem or MessageNotFoundException)
-                    {
-                        // A UID is immutable for a given UIDVALIDITY. Avoid fetching the
-                        // same oversized or invalid message at every poll.
-                        if (ex is not MessageNotFoundException)
-                            Db.Cursor(A.Id, skip, "1");
-                        batch.Problem(ex);
-                    }
-                }
-            }
             await Fetch(summaries);
             if (fetched < batch.Limit && low > 0)
             {
                 var start = Math.Max(0, low - (batch.Limit - fetched));
-                await Fetch(await f.FetchAsync(start, low - 1, new FetchRequest(items), ct));
-                low = start;
+                var previous = await f.FetchAsync(start, low - 1, new FetchRequest(items), ct);
+                await Fetch(previous);
+                // Stop walking old headers. The periodic SINCE reconciliation
+                // below still finds recent deliveries with out-of-order UIDs.
+                low = previous.Count != 0 && previous.All(s => s.InternalDate is { } date &&
+                    date.ToUnixTimeSeconds() < batch.RecentSince) ? 0 : start;
             }
             if (low > 0)
                 batch.More = true;
@@ -257,10 +295,21 @@ public sealed partial class ProtocolMail
                         }
                     }
                 });
-                var missing = all.Where((_, i) => plan.Missing(i)).Take(batch.Limit).ToList();
+                var missing = all.Where((_, i) => plan.Missing(i)).ToList();
+                if (missing.Count > 0)
+                {
+                    var recent = await f.SearchAsync(SearchQuery.DeliveredAfter(
+                        DateTimeOffset.FromUnixTimeSeconds(batch.RecentSince).UtcDateTime), ct);
+                    var eligible = recent.Select(uid => uid.Id).ToHashSet();
+                    missing = missing.Where(uid => eligible.Contains(uid.Id)).OrderByDescending(uid => uid.Id)
+                        .Where(uid => Db.Cursor(A.Id, key + "skipped:" + UidKey(f.UidValidity, uid.Id)) != "1")
+                        .Take(batch.Limit + 1).ToList();
+                }
+                bool moreMissing = missing.Count > batch.Limit;
+                if (moreMissing) { batch.More = true; missing.RemoveAt(batch.Limit); }
                 if (missing.Count > 0)
                     await Fetch(await f.FetchAsync(missing, new FetchRequest(items), ct));
-                Db.Cursor(A.Id, key + "audit", Now.ToString(CultureInfo.InvariantCulture));
+                if (!moreMissing) Db.Cursor(A.Id, key + "audit", Now.ToString(CultureInfo.InvariantCulture));
             }
         }
     }

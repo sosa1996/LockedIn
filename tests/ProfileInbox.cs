@@ -60,6 +60,33 @@ internal static partial class Program
     }
     // This is a separate, opt-in run. Logging, screen captures and the other
     // tests can change heap residency substantially. Never open a real profile.
+    // Pump WPF until the actual operation finishes. Polling with Thread.Sleep
+    // can add a whole Windows timer tick to every asynchronous dispatch.
+    static void AwaitInbox(Task task)
+    {
+        if (!task.IsCompleted)
+        {
+            var dispatcher = Dispatcher.CurrentDispatcher;
+            var frame = new DispatcherFrame();
+            var timeout = new DispatcherTimer(DispatcherPriority.Background)
+                { Interval = TimeSpan.FromSeconds(20) };
+            timeout.Tick += (_, _) => frame.Continue = false;
+            timeout.Start();
+            try
+            {
+                _ = task.ContinueWith(_ =>
+                {
+                    dispatcher.InvokeAsync(() => frame.Continue = false, DispatcherPriority.Background);
+                }, CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                Dispatcher.PushFrame(frame);
+            }
+            finally { timeout.Stop(); }
+            if (!task.IsCompleted) throw new TimeoutException("Inbox benchmark");
+        }
+        task.GetAwaiter().GetResult();
+        Pump();
+    }
+
     static void ProfileInbox(bool idleOnly, bool realDelay, bool pictures, bool newsletter, bool focusCycle, bool extended)
     {
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
@@ -111,18 +138,18 @@ internal static partial class Program
         {
             w = Invisible(new MainWindow(root, true) { AnimateMail = realDelay, SimulatedReadingFocus = true });
             if (realDelay) w.StartHousekeeping();
-            Await(w.CurrentQuery);
+            AwaitInbox(w.CurrentQuery);
             w.OpenFolder(user.Id, Folders.Inbox);
-            Await(w.CurrentQuery);
+            AwaitInbox(w.CurrentQuery);
             w.messages.SelectedIndex = 0;
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentReading);
         });
         void Refresh()
         {
             var selected = w.Selected!.Id;
             w.Reload(selected);
-            Await(w.CurrentQuery);
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentQuery);
+            AwaitInbox(w.CurrentReading);
             if (w.Selected?.Id != selected) throw new InvalidOperationException("Selection changed on refresh.");
         }
         Refresh();
@@ -130,19 +157,19 @@ internal static partial class Program
         Phase("folders", 20, i =>
         {
             w.OpenFolder(user.Id, i % 2 == 0 ? Folders.Archive : Folders.Inbox);
-            Await(w.CurrentQuery);
+            AwaitInbox(w.CurrentQuery);
             if (w.rows.Count != 150) throw new InvalidOperationException("Folder is incomplete.");
         });
         Phase("read", 24, i =>
         {
             w.messages.SelectedIndex = i;
             w.messages.ScrollIntoView(w.Selected);
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentReading);
         });
         Phase("fast_selection", 10, i =>
         {
             for (int j = 0; j < 18; ++j) w.messages.SelectedIndex = i * 9 + j;
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentReading);
         });
         void LargeMessage()
         {
@@ -165,17 +192,17 @@ internal static partial class Program
         }));
         var batch = new SyncBatch(w.vault, user, prefs);
         var gmail = new GoogleMail(batch, new ApiClient(user, "fixture", http));
-        Phase("gmail_8MiB", 1, _ => Await(gmail.Pull(CancellationToken.None)));
+        Phase("gmail_8MiB", 1, _ => AwaitInbox(gmail.Pull(CancellationToken.None)));
         var stored = w.vault.Existing(user.Id, "", "large") ?? throw new InvalidOperationException("Missing synthetic attachment.");
         Check(w.vault.Raw(stored.Id)!.AsSpan().SequenceEqual(mime), "large Gmail attachment survives ingestion byte for byte");
         Phase("attachment_read", 3, _ =>
         {
             w.Reload(stored.Id);
-            Await(w.CurrentQuery);
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentQuery);
+            AwaitInbox(w.CurrentReading);
             if (w.Selected?.Id != stored.Id) throw new InvalidOperationException("Attachment did not open.");
             w.messages.SelectedIndex = 1;
-            Await(w.CurrentReading);
+            AwaitInbox(w.CurrentReading);
         });
         }
         if (!idleOnly) LargeMessage();
@@ -213,7 +240,7 @@ internal static partial class Program
                 MeasureMemory("quiet_" + (i + 1));
             }
         }
-        else Await(w.ReclaimIdle(clock + 31000));
+        else AwaitInbox(w.ReclaimIdle(clock + 31000));
         Rest(350);
         MeasureMemory("open_idle");
         if (realDelay)
@@ -238,7 +265,7 @@ internal static partial class Program
         double offset = body.VerticalOffset, height = body.ExtentHeight;
         w.WindowState = WindowState.Minimized;
         Rest(realDelay ? 10000 : 350);
-        if (!realDelay) Await(w.ReclaimIdle(Environment.TickCount64 + 10000));
+        if (!realDelay) AwaitInbox(w.ReclaimIdle(Environment.TickCount64 + 10000));
         MeasureMemory("minimized");
         LongIdle("minimized", 10);
         if (pictures || newsletter)
@@ -319,9 +346,9 @@ internal static partial class Program
         try
         {
             w.Reload(id);
-            Await(w.CurrentQuery);
-            Await(w.CurrentReading);
-            Await(w.CurrentPictures);
+            AwaitInbox(w.CurrentQuery);
+            AwaitInbox(w.CurrentReading);
+            AwaitInbox(w.CurrentPictures);
             var photos = Controls<System.Windows.Controls.Image>(w)
                 .Where(image => image.Source is BitmapSource && image.ToolTip is string t && t.StartsWith("Photo ")).ToArray();
             Check(hits == total && photos.Length == total && photos.Sum(img => ((BitmapSource)img.Source).PixelWidth * ((BitmapSource)img.Source).PixelHeight) <= 3_200_000,
@@ -337,7 +364,7 @@ internal static partial class Program
                 void Until(Func<bool> ready)
                 {
                     var limit = Stopwatch.StartNew();
-                    while (!ready() && limit.ElapsedMilliseconds < 4000) Await(System.Threading.Tasks.Task.Delay(20));
+                    while (!ready() && limit.ElapsedMilliseconds < 4000) AwaitInbox(System.Threading.Tasks.Task.Delay(20));
                 }
                 Until(() => Width(last) < 150);
                 Check(Width(last) < 150 && Width(first) > 400 && photos.All(p => p.ActualHeight > 0),

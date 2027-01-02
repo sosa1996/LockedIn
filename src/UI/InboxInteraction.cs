@@ -84,7 +84,7 @@ public sealed partial class MainWindow
                 }
                 clearBulk.ShowIf(showCount);
             }
-            nextPage.ShowIf(!extend && !showCount && moreAvailable && expanded == null);
+            nextPage.ShowIf(!extend && !showCount && (moreAvailable || olderAccounts.Count > 0) && expanded == null && count <= 1);
         }
     }
 
@@ -223,7 +223,7 @@ public sealed partial class MainWindow
             finally { changing = false; }
             UpdateSelectionControl();
             UpdateActions();
-            if (ShowMailFolders) DrawFolders();
+            if (ShowMailFolders) _ = UpdateFoldersAsync(FolderAccounts(), listGeneration);
         }
         QueueSync();
         return true;
